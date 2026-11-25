@@ -854,6 +854,8 @@ body.black-gold #huntPage .sl-metrics{border-top-color:rgba(211,166,75,.18)!impo
 #huntPage .sl-subline .sl-fav.on{color:#c79635!important}
 #huntPage .sl-metrics{margin-top:0!important;padding-top:7px!important;display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:0!important;border-top:1px solid rgba(21,52,78,.09)!important;direction:rtl!important}
 #huntPage .sl-metric{min-width:0!important;min-height:37px!important;padding:3px 4px!important;border-left:1px solid rgba(21,52,78,.08)!important;text-align:center!important}
+#huntPage #stocks .sl-metrics{grid-template-columns:repeat(7,minmax(0,1fr))!important}
+#huntPage #stocks .sl-metric b{direction:ltr!important}
 #huntPage .sl-metric:last-child{border-left:0!important}
 #huntPage .sl-metric small{font-size:7.5px!important;line-height:1.05!important;margin-bottom:3px!important;white-space:nowrap!important}
 #huntPage .sl-metric b{font-size:10.5px!important;line-height:1.05!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;display:block!important}
@@ -1922,6 +1924,10 @@ function slActionNotice(x){
  const items=actions.filter(a=>labels[a.kind]);
  return items.length?items.map(a=>(a.stage==='recent'?({reverse_split:'تقسيم جديد',merger:'دمج جديد'}[a.kind]):labels[a.kind])+' — '+(a.effective_date?a.effective_date.split('-').reverse().join('/'):'التاريخ غير معلن')).join(' · '):'';
 }
+function slSplitDate(x){
+ const match=/^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(x.effective_date||x.split_date||'');
+ return match?match[3]+'/'+match[2]+'/'+match[1]:'—';
+}
 card=function(x){
  const actionText=slActionNotice(x);
  const actionUrl=(x.corporate_actions||[]).find(a=>a.source_url)?.source_url||'';
@@ -1944,7 +1950,7 @@ card=function(x){
  m('عن الدعم',x.history_verified?pct(x.effective_distance_pct??x.distance_from_low_pct):'—',x.effective_distance_pct!=null&&Number(x.effective_distance_pct)<=20?'good':'')+
 
 
- m('CTB',pct(x.b?.ctb))+m('Rebate',pct(x.b?.rebate),Number(x.b?.rebate)<0?'bad':'good')+
+ m('تاريخ التقسيم',slSplitDate(x))+m('متوسط التقسيم',money(splitHalfTarget(x)))+m('Rebate',pct(x.b?.rebate),Number(x.b?.rebate)<0?'bad':'good')+
  '</div>'+(window.WatchPlans?window.WatchPlans.summary(x.symbol):'')+surge80Notice(x)+(selected==='near'?'<div class="near-missing" style="padding-top:8px;font-size:11px;color:#9b7b45">'+esc((nearConditions(x)?.missing.length===1?'ناقص شرط واحد: ':'ناقص شرطان: ')+(nearConditions(x)?.missing||[]).join('، '))+'</div>':'')+'</article>'
 };
 function slFilterCount(){const n=document.querySelectorAll('[data-sl-filter]:checked').length,c=$('approvedFilterCount');c.textContent=n+' شروط';c.hidden=!n;const matches=filtered().length;$('approvedFilterDone').textContent='عرض النتائج ('+fmt(matches)+' سهم)';$('filteredResultCount').textContent=fmt(matches)+' سهم مطابق';$('filterResults').hidden=!n}
