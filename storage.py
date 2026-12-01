@@ -36,7 +36,8 @@ def iter_snapshots(names):
 
 def save(data):
     now=time.time()
-    rows=[(k,json.dumps(v,separators=(",",":")),now) for k,v in data.items()]
+    rows = ((key, json.dumps(value, separators=(",", ":")), now)
+            for key, value in data.items())
     with closing(connect()) as conn, conn:
         conn.executemany("INSERT INTO snapshots(name,value,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",rows)
 
