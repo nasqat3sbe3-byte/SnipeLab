@@ -20,6 +20,7 @@ COPY hunt.html .
 COPY focus_study.py .
 COPY focus.html .
 COPY dashboard.html .
+COPY snipelab-icon-180.png .
 COPY low_float.py .
 COPY low_float.html .
 COPY low_float.js .

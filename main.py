@@ -666,6 +666,13 @@ async def low_float_page():
 async def low_float_data():
     return {**low_float.snapshot(UNIVERSE), "uptime_seconds": int(time.time()-BOOTED_AT.timestamp())}
 
+@app.get("/assets/snipelab-icon-180.png")
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+async def snipelab_app_icon():
+    return Response((Path(__file__).parent / "snipelab-icon-180.png").read_bytes(),
+                    media_type="image/png", headers={"Cache-Control":"public, max-age=86400"})
+
 @app.get("/assets/dashboard.css")
 async def dashboard_styles():
     return Response(DASHBOARD.split("<style>", 1)[1].split("</style>", 1)[0], media_type="text/css")
