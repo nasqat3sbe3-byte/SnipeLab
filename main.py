@@ -642,7 +642,8 @@ async def startup():
 
 @app.get("/api/alert-strip")
 async def alert_strip_data():
-    return {"items":strip_items(EVENTS,quiet_hunt.ALERTS,economic_calendar.snapshot(),utcnow())}
+    items=strip_items(EVENTS,quiet_hunt.ALERTS,economic_calendar.snapshot(),utcnow())
+    return {"items":rebound_hunt.alerts()[:1]+items}
 
 @app.get("/api/economic-calendar")
 async def economic_calendar_data():
@@ -685,6 +686,10 @@ async def support_chart_data(symbol: str):
 async def dashboard(symbol: str = "", section: str = ""):
     # Deep links from Opportunities only; ordinary dashboard remains identical.
     symbol = re.sub(r"[^A-Z0-9.-]", "", symbol.upper())[:12]
+    if section=="rebound":
+        target=json.dumps(symbol)
+        script="<script>window.addEventListener('DOMContentLoaded',()=>{openSection('rebound');const q=document.getElementById('rhQuery');q.value="+target+";q.dispatchEvent(new Event('input'));});</script>"
+        return HTMLResponse(DASHBOARD.replace("</body>",script+"</body>"))
     if not symbol:
         if section in {"archive", "ai", "events"}:
             target = json.dumps("pulse" if section == "events" else section)
@@ -1263,7 +1268,7 @@ async def dashboard_data():
         rows[sym]={"symbol":sym,"corporate_actions":upcoming_actions(CORPORATE_ACTIONS,sym),"company_name":meta.get("company_name") or meta.get("name") or (QUOTES.get(sym) or {}).get("short_name"),"effective_date":meta.get("effective_date"),"country":(FINNHUB_COUNTRIES.get(sym) or {}).get("country"),"country_source":(FINNHUB_COUNTRIES.get(sym) or {}).get("source"),"market_cap":(FUNDAMENTALS.get(sym) or {}).get("market_cap"),"market_cap_source":(FUNDAMENTALS.get(sym) or {}).get("market_cap_source"),"free_float":(FUNDAMENTALS.get(sym) or {}).get("free_float"),"free_float_source":(FUNDAMENTALS.get(sym) or {}).get("free_float_source"),"price":QUOTES.get(sym),"borrow":BORROW.get(sym),"borrow_history":BORROW_HISTORY.get(sym,[])[-12:],"signal":signal}
     relevant_kinds={"price_25","halt","available_10k","available_zero","ready"}
     important_events=[e for e in EVENTS if e.get("kind") in relevant_kinds]
-    return {"server_time":utcnow().isoformat(),"uptime_seconds":int(time.time()-BOOTED_AT.timestamp()),"storage":storage.status(),"history_count":sum(bool(HISTORY.get(sym,{}).get("verified")) for sym in UNIVERSE),"history_pending":sum(1 for sym in UNIVERSE if not HISTORY.get(sym,{}).get("verified")),"health":{"ok":STATE.get("status")=="running","heartbeat":STATE.get("heartbeat"),"universe_count":len(UNIVERSE),"price_count":len(QUOTES),"borrow_count":len(BORROW),"analytics_count":len(ANALYTICS)},"rows":rows,"events":important_events[:40],"halts":HALTS,"news":NEWS}
+    return {"server_time":utcnow().isoformat(),"uptime_seconds":int(time.time()-BOOTED_AT.timestamp()),"storage":storage.status(),"history_count":sum(bool(HISTORY.get(sym,{}).get("verified")) for sym in UNIVERSE),"history_pending":sum(1 for sym in UNIVERSE if not HISTORY.get(sym,{}).get("verified")),"health":{"ok":STATE.get("status")=="running","heartbeat":STATE.get("heartbeat"),"universe_count":len(UNIVERSE),"price_count":len(QUOTES),"borrow_count":len(BORROW),"analytics_count":len(ANALYTICS)},"rows":rows,"events":important_events[:40],"rebound_alerts":rebound_hunt.alerts(),"halts":HALTS,"news":NEWS}
 
 @app.get("/halts")
 async def halts():

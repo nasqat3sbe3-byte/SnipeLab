@@ -5,7 +5,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const num=v=>v==null?'—':Number(v).toLocaleString('en-US',{maximumFractionDigits:4});
 const money=v=>v==null?'—':'$'+num(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+num(v)+'%';
-const labels={detected:'تم الرصد',pullback:'تحت التصحيح',testing:'اختبار الدعم',ready:'الأجهز',failed:'كسر الدعم'};
+const labels={detected:'تم الرصد',pullback:'تحت التصحيح',approaching:'اقترب من الدعم',testing:'اختبار الدعم',rebound:'بداية الارتداد',ready:'الأجهز',moved:'ابتعد عن الدعم',stale:'بيانات غير آنية',failed:'كسر الدعم'};
 let data=null,busy=false;const selectedFrames=new Map();
 function chart(r){
  const tf=selectedFrames.get(r.symbol)||'15';
@@ -48,13 +48,16 @@ function render(){
  const fresh=data.generated_at && Date.now()-Date.parse(data.generated_at)<120000;
  $('rhStatus').textContent=!fresh?'البيانات متأخرة أو قيد التجهيز':data.status==='closed'?'خارج ساعات الأفتر والبري':data.status==='ok'?'رصد الساعات الممتدة · تحديث تلقائي':'تعذر تحديث الرصد';
  $('rhCoverage').textContent=(data.coverage==='snapshot_candidates'?'مرشحو لقطة الأسهم الأمريكية + الأسهم المتابعة':'نطاق الأسهم المتابعة فقط؛ تغطية السوق الكامل غير مؤكدة')+' · المرشحون: '+num(data.candidate_count)+' · المستبعدة بكسر الدعوم: '+num(data.excluded_count)+(data.generated_at?' · '+new Date(data.generated_at).toLocaleTimeString('ar-SA'):'');
- const rows=(data.rows||[]).filter(r=>r.state!=='failed').map(r=>({...r,state:!fresh&&r.state==='ready'?'testing':r.state}));
- $('rhCounts').innerHTML=[['all','المرصودة'],['pullback','التصحيح'],['testing','اختبار الدعم'],['ready','الأجهز']].map(([k,l])=>'<button type="button" data-rh-filter="'+k+'"><b>'+rows.filter(r=>k==='all'||r.state===k).length+'</b><small>'+l+'</small></button>').join('');
+ const activeStates=['approaching','testing','rebound','ready'];
+ const rows=(data.rows||[]).filter(r=>r.state!=='failed').map(r=>({...r,state:(!fresh||!r.recent)&&activeStates.includes(r.state)?'stale':r.state}));
+ const alerts=fresh?(data.alerts||[]):[];
+ $('rhAlerts').innerHTML=alerts.length?alerts.map(a=>'<button type="button" data-rh-alert="'+esc(a.symbol)+'"><b>'+esc(a.symbol)+'</b><span>'+esc(labels[a.state]||a.data?.label)+'</span><small>'+money(a.data?.support)+'</small></button>').join(''):'<small>لا توجد تنبيهات مبكرة حديثة.</small>';
+ $('rhCounts').innerHTML=[['all','المرصودة'],['approaching','اقتربت'],['testing','اختبار الدعم'],['rebound','بداية الارتداد'],['ready','الأجهز'],['moved','ابتعدت']].map(([k,l])=>'<button type="button" data-rh-filter="'+k+'"><b>'+rows.filter(r=>k==='all'||r.state===k).length+'</b><small>'+l+'</small></button>').join('');
  const filter=$('rhFilter').value,q=$('rhQuery').value.toUpperCase().trim();
  const selected=rows.filter(r=>(filter==='all'||r.state===filter)&&r.symbol.includes(q));
  $('rhRows').innerHTML=selected.length?selected.map(r=>{
  const metrics=[['ارتفاع الأفتر',pct(r.after_gain)],['من قمة الأفتر',pct(r.pre_change)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الوقف النظري',money(r.stop)],['الهدف النظري',money(r.target)],['إلى الهدف',pct(r.target_pct)],['Available',num(r.available)],['Free Float',num(r.free_float)]];
- return '<article class="rh-row"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
+ return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
  }).join(''):'<div class="rh-empty">لا توجد فرص مؤكدة ضمن التغطية الحالية.</div>';
 }
 async function load(){
@@ -64,6 +67,7 @@ async function load(){
  catch{ $('rhStatus').textContent='تعذر جلب البيانات؛ لا توجد إشارة مباشرة'; if(data){data={...data,generated_at:null};render();}}
  finally{busy=false;}
 }
+$('rhAlerts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-alert]');if(b){$('rhQuery').value=b.dataset.rhAlert;$('rhFilter').value='all';render();$('rhRows').scrollIntoView({block:'start',behavior:'smooth'});}});
 $('rhQuery').addEventListener('input',render);$('rhFilter').addEventListener('change',render);
 $('rhCounts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-filter]');if(b){$('rhFilter').value=b.dataset.rhFilter;render();}});
 $('rhRows').addEventListener('click',e=>{const b=e.target.closest('[data-rh-tf]');if(b){selectedFrames.set(b.dataset.rhSymbol,b.dataset.rhTf);render();}});

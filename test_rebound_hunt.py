@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones, broken_zones, select_zone, retain_candidate, merge_result, session_current
+from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones, broken_zones, select_zone, retain_candidate, merge_result, session_current, pre_stage, current_alerts
 
 NY=ZoneInfo("America/New_York")
 def chart(rows, splits=None):
@@ -101,6 +101,28 @@ class ReboundTests(unittest.TestCase):
         rows[1]=(d+timedelta(minutes=5),2,2.4,2,2.35)
         rows[2]=(d+timedelta(minutes=10),2.35,2.5,2.3,2.4)
         self.assertIsNone(analyze("TEST",chart(rows),self.now))
+    def test_early_approach_before_touch(self):
+        t=self.rows[3][0]
+        z={"low":2,"high":2}
+        self.assertEqual(pre_stage([dict(t=t,o=2.12,h=2.14,l=2.06,c=2.08)],z),"approaching")
+    def test_touch_and_wick_rejection_distinguished(self):
+        t=self.rows[3][0]
+        z={"low":2,"high":2}
+        self.assertEqual(pre_stage([dict(t=t,o=2.07,h=2.08,l=2,c=2.01)],z),"testing")
+        self.assertEqual(pre_stage([dict(t=t,o=2.04,h=2.09,l=2,c=2.07)],z),"rebound")
+    def test_avoid_chasing_after_bounce(self):
+        t=self.rows[3][0]
+        z={"low":2,"high":2}
+        self.assertEqual(pre_stage([dict(t=t,o=2.01,h=2.12,l=2,c=2.12)],z),"moved")
+    def test_alert_age_and_session(self):
+        row=analyze("TEST",chart(self.rows),self.now)
+        self.assertEqual(current_alerts([row],self.now)[0]["state"],"ready")
+        self.assertEqual(current_alerts([row],self.now+timedelta(minutes=25)),[])
+        self.assertEqual(current_alerts([row],self.now+timedelta(days=1)),[])
+    def test_stage_timestamp_stable(self):
+        row=analyze("TEST",chart(self.rows),self.now)
+        later=dict(row,stage_at=(self.now+timedelta(minutes=5)).isoformat())
+        self.assertEqual(merge_result(row,later,row["session"])["stage_at"],row["stage_at"])
     def test_missing_regular_close(self):
         self.assertIsNone(analyze("TEST",chart(self.rows[1:]),self.now))
 

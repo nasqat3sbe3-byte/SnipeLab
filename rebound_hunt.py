@@ -168,6 +168,42 @@ def select_zone(zones):
     return next((z for z in zones if not z["broken"]), None)
 
 
+ALERT_LABELS={"approaching":"اقترب من الدعم","testing":"يلامس الدعم",
+              "rebound":"بداية ارتداد","ready":"دخل الأجهز"}
+STATE_ORDER={"ready":0,"rebound":1,"testing":2,"approaching":3,
+             "pullback":4,"detected":5,"moved":6,"stale":7}
+
+
+def pre_stage(pre,zone):
+    """Early stages from completed candles, not live ticks.
+    A 5% approach is a watch signal, not confirmation of a bounce."""
+    if not pre or not zone:
+        return "detected"
+    low,high=zone["low"],zone["high"]
+    last=pre[-1]
+    price=last["c"]
+    # Exact contact band with 1% tolerance for market microstructure.
+    touches=lambda b:b["l"]<=high*1.01 and b["h"]>=low*.99
+    if price>high*1.05:
+        return "moved" if any(touches(b) for b in pre) else "pullback"
+    if price<low*.99:
+        return "testing" # pending confirmation of a breach
+    pair=pre[-2:]
+    if (len(pair)==2 and (pair[1]["t"]-pair[0]["t"]).total_seconds()==300
+            and any(touches(b) for b in pair)
+            and all(b["l"]>=low*.99 and high<=b["c"]<=high*1.05 for b in pair)):
+        return "ready"
+    span=last["h"]-last["l"]
+    wick=min(last["o"],last["c"])-last["l"]
+    if touches(last) and price>=high and span>0 and wick/span>=.25 and (price-last["l"])/span>=.55:
+        return "rebound"
+    if touches(last):
+        return "testing"
+    if high<=price<=high*1.05:
+        return "approaching"
+    return "testing"
+
+
 def analyze(symbol, chart, now=None):
     now = (now or datetime.now(timezone.utc)).astimezone(NY)
     bars = bars_from_chart(chart, now)
@@ -221,17 +257,9 @@ def analyze(symbol, chart, now=None):
     if not zone:
         state = "failed" if zones else "detected"
     if pre and zone:
-        state = "pullback"
-        if price < zone["low"]*.99:
-            state = "testing"
-        elif price <= zone["high"]*1.05:
-            state = "testing"
-            pair = pre[-2:]
-            if (active_pre and recent and len(pair)==2
-                    and (pair[1]["t"]-pair[0]["t"]).total_seconds()==300
-                    and any(zone["low"]*.99<=b["l"]<=zone["high"]*1.05 for b in pair)
-                    and all(b["l"]>=zone["low"]*.99 and zone["high"]<=b["c"]<=zone["high"]*1.05 for b in pair)):
-                state = "ready"
+        state=pre_stage(pre,zone)
+        if not active_pre or not recent:
+            state="stale"
     target = min(peak, pre[0]["o"]) if pre else peak
     stop = zone["low"]*.99 if zone else None
     if target <= price:
@@ -239,6 +267,8 @@ def analyze(symbol, chart, now=None):
     if state == "ready" and (not target or pct(target, price) < 20 or not stop
                               or target-price < 2*(price-stop)):
         state = "testing"
+    # Stage age refers to completed data, not worker wall-clock time.
+    stage_at=(last["t"]+timedelta(minutes=5)).isoformat()
     return {"symbol": symbol, "session": day.isoformat(), "after_gain": gain,
             "after_peak": peak, "regular_close": close["c"], "price": price,
             "pre_change": pct(price, peak) if pre else None, "support": support,
@@ -248,7 +278,7 @@ def analyze(symbol, chart, now=None):
             "recent": recent, "path": [b["c"] for b in (after+pre)][-120:],
             "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),
             "pre_session":pre[0]["t"].date().isoformat() if pre else None,
-            "support_version":3}
+            "stage_at":stage_at,"support_version":3}
 
 
 def view():
@@ -270,13 +300,45 @@ def view():
             age = (now-datetime.fromisoformat(row["last_bar"])).total_seconds()
         except (ValueError, KeyError, TypeError):
             age = 999999
-        if row["state"] == "ready" and (row.get("support_version")!=3 or age > 1200 or not 240 <= minute(local) < 570
-                                          or out.get("status") != "ok"):
-            row["state"] = "testing"
-        row["recent"] = age <= 1200 and snapshot_age <= 120
+        row["recent"] = 0<=age<=1200 and 0<=snapshot_age<=120
+        if row["state"] in ALERT_LABELS and (not row["recent"] or local.weekday()>=5
+                or row.get("pre_session")!=local.date().isoformat()
+                or not 240<=minute(local)<570 or out.get("status")!="ok"):
+            row["state"]="stale"
         rows.append(row)
+    rows.sort(key=lambda r:(STATE_ORDER.get(r["state"],9),abs(r["distance"]) if r.get("distance") is not None else 9999,-r["after_gain"]))
     out["rows"] = rows
+    out["alerts"] = current_alerts(rows,now)
     return out
+
+
+def current_alerts(rows, now):
+    """One current alert per symbol; never re-emit old or invalid states."""
+    local=now.astimezone(NY)
+    if local.weekday()>=5 or not 240<=minute(local)<570:
+        return []
+    alerts=[]
+    for r in rows:
+        state=r.get("state")
+        if state not in ALERT_LABELS or not r.get("recent") or r.get("pre_session")!=local.date().isoformat():
+            continue
+        stamp=r.get("stage_at")
+        try:
+            age=(now-datetime.fromisoformat(stamp)).total_seconds()
+        except (TypeError,ValueError):
+            continue
+        if not 0<=age<=1200:
+            continue
+        label=ALERT_LABELS[state]
+        alerts.append({"id":r["symbol"]+":"+state+":"+stamp,"symbol":r["symbol"],
+                       "kind":"rebound_alert","state":state,"section":"rebound",
+                       "at":stamp,"text":r["symbol"]+" · Rebound Hunt · "+label,
+                       "data":{"label":label,"support":r.get("support"),"distance":r.get("distance")}})
+    return alerts[:12]
+
+
+def alerts():
+    return view()["alerts"]
 
 
 def observed_time(value, divisor):
@@ -324,6 +386,9 @@ def merge_result(old,row,session):
     # even if a later response revises the candle history.
     if old and old.get("state")=="failed" and old.get("pre_session") and old.get("session")==session:
         return old
+    if (old and old.get("session")==session and old.get("state")==row.get("state")
+            and old.get("active_zone")==row.get("active_zone") and old.get("stage_at")):
+        row["stage_at"]=old["stage_at"]
     return row
 
 
@@ -432,7 +497,7 @@ async def worker(get_tracked, massive_get):
                         continue
                     info=tracked.get(sym,{})
                     rows.append({**row,"available":info.get("available"),"free_float":info.get("free_float")})
-                rows.sort(key=lambda r:(r["state"]!="ready",-r["after_gain"]))
+                rows.sort(key=lambda r:(STATE_ORDER.get(r["state"],9),abs(r["distance"]) if r.get("distance") is not None else 9999,-r["after_gain"]))
                 SNAPSHOT={"status":"ok" if active else "closed","rows":rows,
                           "coverage":coverage,"discovery_error":discovery_error,
                           "candidate_count":len(QUEUE),"excluded_count":excluded,
