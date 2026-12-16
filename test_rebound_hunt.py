@@ -15,7 +15,7 @@ class ReboundTests(unittest.TestCase):
         p=datetime(2026,12,15,4,0,tzinfo=NY)
         self.rows=[(d,2,2,2,2),(d+timedelta(minutes=5),2,2.4,2,2.35),
                    (d+timedelta(minutes=10),2.35,4,2.35,3.8),
-                   (p,3.2,3.3,2.1,2.1),(p+timedelta(minutes=5),2.06,2.1,2.0,2.04),
+                   (p,3.2,3.3,2.1,2.12),(p+timedelta(minutes=5),2.06,2.1,2.0,2.04),
                    (p+timedelta(minutes=10),2.04,2.08,2.0,2.06)]
         self.now=p+timedelta(minutes=16)
     def test_verified_after_and_retest(self):

@@ -131,6 +131,12 @@ def view():
     now = datetime.now(timezone.utc)
     local = now.astimezone(NY)
     rows = []
+    try:
+        snapshot_age = (now-datetime.fromisoformat(out["generated_at"])).total_seconds()
+    except (ValueError, KeyError, TypeError):
+        snapshot_age = 999999
+    if snapshot_age > 120 and out.get("status") != "starting":
+        out["status"] = "stale"
     for item in out.get("rows", []):
         row = dict(item)
         try:
@@ -140,7 +146,7 @@ def view():
         if row["state"] == "ready" and (age > 1200 or not 240 <= minute(local) < 570
                                           or out.get("status") != "ok"):
             row["state"] = "testing"
-        row["recent"] = age <= 1200
+        row["recent"] = age <= 1200 and snapshot_age <= 120
         rows.append(row)
     out["rows"] = rows
     return out
@@ -174,6 +180,7 @@ async def worker(get_tracked, massive_get):
     await asyncio.sleep(20)
     attempts = {}
     last_discovery = 0
+    last_saved = None
     discovered = {}
     coverage = "tracked"
     discovery_error = None
@@ -245,7 +252,9 @@ async def worker(get_tracked, massive_get):
                 SNAPSHOT={"status":"ok" if active else "closed", "rows":rows,
                           "coverage":coverage, "discovery_error":discovery_error,
                           "candidate_count":len(candidates), "generated_at":now.isoformat()}
-                await asyncio.to_thread(storage.save, {"rebound_hunt_v1":{"rows":CACHE}})
+                if CACHE != last_saved:
+                    await asyncio.to_thread(storage.save, {"rebound_hunt_v1":{"rows":CACHE}})
+                    last_saved = dict(CACHE)
             except Exception:
                 SNAPSHOT={**SNAPSHOT,"status":"error"}
             await asyncio.sleep(30)
