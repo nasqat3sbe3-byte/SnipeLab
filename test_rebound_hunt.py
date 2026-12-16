@@ -23,6 +23,22 @@ class ReboundTests(unittest.TestCase):
         self.assertEqual(r["after_gain"],100)
         self.assertEqual(r["state"],"ready")
         self.assertEqual(r["support"],2)
+    def test_launch_exact_candle_and_midpoint(self):
+        r=analyze("TEST",chart(self.rows),self.now)
+        a=r["launch_candle"]
+        self.assertEqual(a["at"],self.rows[1][0].isoformat())
+        self.assertTrue(a["confirmed_rule"])
+        self.assertEqual((a["open"],a["high"],a["low"],a["close"]),(2,2.4,2,2.35))
+        self.assertAlmostEqual(a["midpoint"],2.2)
+        self.assertAlmostEqual(a["body_pct"],17.5)
+        self.assertAlmostEqual(r["launch_low_distance_pct"],3)
+        self.assertAlmostEqual(r["launch_midpoint_distance_pct"],-6.36)
+    def test_launch_fallback_is_explicit(self):
+        rows=self.rows[:1]+[(self.rows[1][0],2,4,2,2.05)]+self.rows[3:]
+        r=analyze("TEST",chart(rows),self.now)
+        self.assertIsNotNone(r)
+        self.assertFalse(r["launch_candle"]["confirmed_rule"])
+        self.assertEqual(r["launch_candle"]["high"],4)
     def test_no_incomplete_candle_confirmation(self):
         r=analyze("TEST",chart(self.rows),self.now-timedelta(minutes=5))
         self.assertNotEqual(r["state"],"ready")

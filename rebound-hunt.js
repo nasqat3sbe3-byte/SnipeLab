@@ -26,8 +26,16 @@ function chart(r){
  const min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.07,max*.005),lo=Math.max(0,min-pad),hi=max+pad;
  const L=8,R=258,T=12,B=172,W=R-L;
  const y=n=>T+(hi-n)/(hi-lo)*(B-T),step=W/bars.length,cw=Math.min(10,Math.max(.7,step*.64)),x=i=>L+step*(i+.5);
- let svg='<svg viewBox="0 0 320 198" role="img" aria-label="شموع فعلية، الدعوم وأقرب مقاومة">';
+ const launch=r.launch_candle;
+ const launchTime=Date.parse(launch?.at);
+ const launchIndex=Number.isFinite(launchTime)?bars.findIndex(b=>{const start=Date.parse(b.t);return start<=launchTime&&launchTime<start+Number(tf)*60000;}):-1;
+ let svg='<svg viewBox="0 0 320 198" role="img" aria-label="شموع فعلية، شمعة الانطلاق والدعوم وأقرب مقاومة">';
  for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,yy=y(v);svg+='<line class="rh-gridline" x1="'+L+'" x2="'+R+'" y1="'+yy+'" y2="'+yy+'"/><text class="rh-axis" x="264" y="'+(yy+3)+'">'+esc(money(v))+'</text>';}
+ if(launchIndex>=0){
+  const xx=x(launchIndex),ww=Math.max(4,Math.min(step,16));
+  svg+='<rect class="rh-launch-band" x="'+Math.max(L,xx-ww/2)+'" y="'+T+'" width="'+Math.min(ww,R-Math.max(L,xx-ww/2))+'" height="'+(B-T)+'" rx="1"><title>'+esc(launch?.confirmed_rule?'شمعة الانطلاق 5M':'بداية الأفتر المرجعية')+'</title></rect>';
+  svg+='<path class="rh-launch-marker" d="M '+(xx-3)+' 4 L '+(xx+3)+' 4 L '+xx+' 9 Z"/>';
+ }
  for(const [z,kind] of [[secondary,'secondary'],[active,'main']])if(z){
   // The band represents actual high/low boundaries; a single-price zone is a line.
   if(z.high>z.low)svg+='<rect class="rh-band-'+kind+'" x="'+L+'" y="'+y(z.high)+'" width="'+W+'" height="'+Math.max(.3,y(z.low)-y(z.high))+'"/>';
@@ -43,12 +51,19 @@ function chart(r){
  if(change>0){const xx=L+change*step;svg+='<line class="rh-gridline" x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+B+'"/>';}
  svg+='<text class="rh-axis" x="'+L+'" y="190">'+esc(bars[0].t.slice(11,16))+'</text><text class="rh-axis" x="'+R+'" text-anchor="end" y="190">'+esc(bars.at(-1).t.slice(11,16))+' NY</text></svg>';
  const key=(kind,label,value)=>'<div class="rh-chart-key '+kind+'"><i></i><span>'+label+'</span><b>'+esc(value)+'</b></div>';
- const legend=(active?key('main','الدعم',fmtZone(active)):'')+(secondary?key('secondary','التالي',fmtZone(secondary)):'')+(nearest?key('resistance','أقرب مقاومة',fmtZone(nearest)):'')+(Number.isFinite(r.target)?key('target','الهدف الأول',money(r.target)):'')+(Number.isFinite(r.stop)?key('stop','الوقف',money(r.stop)):'');
+ const legend=(launchIndex>=0?key('launch',launch?.confirmed_rule?(tf==='5'?'شمعة الانطلاق':'فترة الانطلاق 5M'):'بداية الأفتر',launch.at.slice(11,16)+' NY'):'')+(active?key('main','الدعم',fmtZone(active)):'')+(secondary?key('secondary','التالي',fmtZone(secondary)):'')+(nearest?key('resistance','أقرب مقاومة',fmtZone(nearest)):'')+(Number.isFinite(r.target)?key('target','الهدف الأول',money(r.target)):'')+(Number.isFinite(r.stop)?key('stop','الوقف',money(r.stop)):'');
  const same=(a,b)=>a&&b&&a.low===b.low&&a.high===b.high;
  const zoneItem=z=>'<div class="rh-zone-item '+(z.broken?'rh-zone-broken':same(z,active)?'active':'')+'"><b>'+esc(fmtZone(z))+'</b><span>'+esc((z.frames||[]).map(f=>f===60?'1H':f+'M').join(' · '))+'</span><small>'+esc(z.broken?'كسر مؤكد':(z.launch?'شمعة الانطلاق · ':'')+z.touches+' ارتداد مؤكد')+'</small></div>';
  const shown=display.map(zoneItem).join('');
  const other=zones.filter(z=>!display.some(a=>same(z,a)));
  return controls+'<div class="rh-chart-wrap">'+svg+'</div>'+(legend?'<div class="rh-chart-legend">'+legend+'</div>':'')+(shown?'<div class="rh-zone-list">'+shown+'</div>':'')+(other.length?'<details class="rh-more-zones"><summary>بقية الدعوم ('+other.length+')</summary><div class="rh-zone-list">'+other.map(zoneItem).join('')+'</div></details>':'');
+}
+function launchPanel(r){
+ const a=r.launch_candle;
+ if(!a)return '<section class="rh-launch-panel"><h3>شمعة الانطلاق</h3><small>لم تكتمل بيانات الشمعة بعد.</small></section>';
+ const fmtTime=()=>{const d=new Date(a.at);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('ar-SA',{timeZone:'Asia/Riyadh',hour:'2-digit',minute:'2-digit',hour12:false}).format(d)+' السعودية':'—';};
+ const vals=[['الافتتاح',money(a.open)],['القمة',money(a.high)],['القاع',money(a.low)],['منتصف النطاق',money(a.midpoint)],['حركة جسم الشمعة',pct(a.body_pct)],['عن الإغلاق العادي',pct(a.from_regular_close_pct)],['السعر عن القاع',pct(r.launch_low_distance_pct)],['السعر عن المنتصف',pct(r.launch_midpoint_distance_pct)]];
+ return '<section class="rh-launch-panel"><div class="rh-launch-head"><h3>'+esc(a.confirmed_rule?'شمعة الانطلاق':'بداية الأفتر المرجعية')+'</h3><button type="button" data-rh-tf="5" data-rh-symbol="'+esc(r.symbol)+'">5M · عرض الشمعة</button></div><small>'+esc(fmtTime()+' · '+a.at.slice(11,16)+' NY')+'</small>'+(a.confirmed_rule?'':'<p>لم يتحقق شرط شمعة الانطلاق المحددة؛ هذه أول شمعة مرصودة وليست انطلاقاً مؤكداً.</p>')+'<div class="rh-launch-grid">'+vals.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div></section>';
 }
 function resistancePanel(r){
  const zones=r.resistances||[],targets=r.targets||[];
@@ -74,7 +89,7 @@ function render(){
  const selected=rows.filter(r=>(filter==='all'||r.state===filter)&&r.symbol.includes(q));
  $('rhRows').innerHTML=selected.length?selected.map(r=>{
  const metrics=[['ارتفاع الأفتر',pct(r.after_gain)],['من قمة الأفتر',pct(r.pre_change)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الوقف النظري',money(r.stop)],['الهدف الأول',money(r.target)],['إلى الهدف الأول',pct(r.target_pct)],['Available',num(r.available)],['Free Float',num(r.free_float)]];
- return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+resistancePanel(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
+ return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+launchPanel(r)+resistancePanel(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
  }).join(''):'<div class="rh-empty">لا توجد فرص مؤكدة ضمن التغطية الحالية.</div>';
 }
 async function load(){

@@ -356,8 +356,16 @@ def analyze(symbol, chart, now=None, daily_chart=None):
     # Launch: first completed candle with a >=10% body or a close >=10% above
     # regular close. Local pullback lows before the peak supply support levels.
     run = after[:peak_i+1]
-    launch = next((i for i,b in enumerate(run)
-                   if b["c"] >= close["c"]*1.10 or b["c"] >= b["o"]*1.10), 0)
+    detected_launch = next((i for i,b in enumerate(run)
+                   if b["c"] >= close["c"]*1.10 or b["c"] >= b["o"]*1.10), None)
+    launch = detected_launch if detected_launch is not None else 0
+    launch_bar=run[launch]
+    launch_candle={"at":launch_bar["t"].isoformat(),
+                   "open":launch_bar["o"],"high":launch_bar["h"],"low":launch_bar["l"],
+                   "close":launch_bar["c"],"midpoint":round((launch_bar["h"]+launch_bar["l"])/2,8),
+                   "body_pct":pct(launch_bar["c"],launch_bar["o"]),
+                   "from_regular_close_pct":pct(launch_bar["c"],close["c"]),
+                   "confirmed_rule":detected_launch is not None,"timeframe":5}
     zones = support_zones(after,launch,peak,now)
     # A pre-market on the next observed exchange date; no mixing sessions.
     later = [b for b in bars if b["t"].date() > day and 240 <= minute(b["t"]) < 570]
@@ -398,7 +406,10 @@ def analyze(symbol, chart, now=None, daily_chart=None):
             "pre_change": pct(price, peak) if pre else None, "support": support,
             "distance": distance, "stop": stop, "target": target,
             "target_pct": pct(target, price) if target else None, "state": state,
-            "launch_at": run[launch]["t"].isoformat(), "last_bar": last["t"].isoformat(),
+            "launch_at": run[launch]["t"].isoformat(), "launch_candle":launch_candle,
+            "launch_low_distance_pct":pct(price,launch_candle["low"]),
+            "launch_midpoint_distance_pct":pct(price,launch_candle["midpoint"]),
+            "last_bar": last["t"].isoformat(),
             "recent": recent, "path": [b["c"] for b in (after+pre)][-120:],
             "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),
             "pre_session":pre[0]["t"].date().isoformat() if pre else None,
