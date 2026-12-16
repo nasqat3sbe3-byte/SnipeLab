@@ -15,6 +15,9 @@ class BrandingTests(unittest.TestCase):
         for name in ["dashboard.html","low_float.html","hunt.html","focus.html","quiet-hunt.html","opportunities.html"]:
             html=(ROOT/name).read_text("utf-8")
             self.assertIn('rel="apple-touch-icon" sizes="180x180"',html)
-            self.assertIn('/assets/snipelab-icon-180.png?v=2',html)
+            self.assertIn('/apple-touch-icon-v3.png',html)
+            self.assertIn('rel="manifest" href="/snipelab-v3.webmanifest"',html)
         self.assertIn("COPY snipelab-icon-180.png .",(ROOT/"Dockerfile").read_text())
         self.assertIn('@app.get("/apple-touch-icon.png")',(ROOT/"main.py").read_text("utf-8"))
+        self.assertIn('@app.get("/apple-touch-icon-v3.png")',(ROOT/"main.py").read_text("utf-8"))
+        self.assertIn('@app.get("/snipelab-v3.webmanifest")',(ROOT/"main.py").read_text("utf-8"))

@@ -666,12 +666,17 @@ async def low_float_page():
 async def low_float_data():
     return {**low_float.snapshot(UNIVERSE), "uptime_seconds": int(time.time()-BOOTED_AT.timestamp())}
 
+@app.get("/apple-touch-icon-v3.png")
 @app.get("/assets/snipelab-icon-180.png")
 @app.get("/apple-touch-icon.png")
 @app.get("/apple-touch-icon-precomposed.png")
 async def snipelab_app_icon():
     return Response((Path(__file__).parent / "snipelab-icon-180.png").read_bytes(),
-                    media_type="image/png", headers={"Cache-Control":"public, max-age=86400"})
+                    media_type="image/png", headers={"Cache-Control":"no-cache, must-revalidate"})
+
+@app.get("/snipelab-v3.webmanifest")
+async def snipelab_manifest():
+    return Response(json.dumps({"id":"/dashboard","name":"SnipeLab","short_name":"SnipeLab","start_url":"/dashboard","scope":"/","display":"standalone","background_color":"#000000","theme_color":"#000000","icons":[{"src":"/apple-touch-icon-v3.png","sizes":"180x180","type":"image/png","purpose":"any"}]}),media_type="application/manifest+json",headers={"Cache-Control":"no-cache, must-revalidate"})
 
 @app.get("/assets/dashboard.css")
 async def dashboard_styles():
