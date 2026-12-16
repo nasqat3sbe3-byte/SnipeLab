@@ -54,7 +54,11 @@ function sparkline(row,cls){
   if(values.length<2) return '<span class="sl-spark sl-spark-empty">—</span>';
   const lo=Math.min(...values), span=Math.max(...values)-lo || 1;
   const points=values.map((v,i)=>(i*100/(values.length-1)).toFixed(1)+','+(29-(v-lo)/span*25).toFixed(1)).join(' ');
-  return '<span class="sl-spark '+cls+'"><svg viewBox="0 0 100 33" aria-label="حركة السعر"><polyline points="'+points+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+  const light='<svg class="lf-light-chart" viewBox="0 0 100 33" aria-label="حركة السعر"><polyline points="'+points+'" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const support=row.formation?.ready?num(row.formation.support):null;
+  let dark='<svg class="lf-dark-chart" viewBox="0 0 100 33" aria-label="حركة السعر"><polyline points="'+points+'" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+  if(support!=null&&support>0){const lower=Math.min(lo,support),upper=Math.max(...values,support),range=upper-lower||1,y=v=>29-(v-lower)/range*25,p=values.map((v,i)=>(i*100/(values.length-1)).toFixed(1)+','+y(v).toFixed(1)).join(' ');dark='<svg class="lf-dark-chart" viewBox="0 0 100 33" aria-label="حركة السعر مع الدعم"><title>قاع 20 جلسة '+esc(money(support))+'</title><line class="lf-support-line" x1="0" x2="100" y1="'+y(support)+'" y2="'+y(support)+'"/><polyline points="'+p+'" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';}
+  return '<span class="sl-spark '+cls+'">'+light+dark+'</span>';
 }
 function card(row){
   const p=num(row.price?.price), prev=num(row.price?.previous_close), change=p!=null && prev>0 ? (p/prev-1)*100 : null;

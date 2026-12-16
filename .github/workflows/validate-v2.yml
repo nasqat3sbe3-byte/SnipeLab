@@ -14,6 +14,6 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m py_compile main.py history.py rsi.py storage.py event_rules.py low_float.py risk_evidence.py focus.py focus_study.py rebound_hunt.py
-      - run: node --check rebound-hunt.js
+      - run: node --check rebound-hunt.js && node --check low_float.js
       - run: python -m unittest discover -v
 
