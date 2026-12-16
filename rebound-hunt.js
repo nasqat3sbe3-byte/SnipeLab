@@ -16,32 +16,48 @@ function chart(r){
  const active=r.active_zone&&Number.isFinite(r.active_zone.low)&&Number.isFinite(r.active_zone.high)&&Number.isFinite(r.active_zone.price)?r.active_zone:null;
  const secondary=active?zones.filter(z=>!z.broken&&z.high<active.low).sort((a,b)=>b.high-a.high)[0]:null;
  const display=[active,secondary].filter(Boolean);
+ const resistance=(r.resistances||[])[0];
+ const nearest=resistance&&Number.isFinite(resistance.low)&&Number.isFinite(resistance.high)?resistance:null;
  const fmtZone=z=>money(z.low)+(z.high!==z.low?' – '+money(z.high):'');
  const vals=bars.flatMap(b=>[b.l,b.h]);display.forEach(z=>vals.push(z.low,z.high));
- if(Number.isFinite(r.target))vals.push(r.target);
+ if(nearest)vals.push(nearest.low,nearest.high);
+ else if(Number.isFinite(r.target))vals.push(r.target);
  if(Number.isFinite(r.stop))vals.push(r.stop);
  const min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.07,max*.005),lo=Math.max(0,min-pad),hi=max+pad;
  const L=8,R=258,T=12,B=172,W=R-L;
  const y=n=>T+(hi-n)/(hi-lo)*(B-T),step=W/bars.length,cw=Math.min(10,Math.max(.7,step*.64)),x=i=>L+step*(i+.5);
- let svg='<svg viewBox="0 0 320 198" role="img" aria-label="شموع فعلية، منطقة الدعم النشطة والدعم التالي">';
+ let svg='<svg viewBox="0 0 320 198" role="img" aria-label="شموع فعلية، الدعوم وأقرب مقاومة">';
  for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,yy=y(v);svg+='<line class="rh-gridline" x1="'+L+'" x2="'+R+'" y1="'+yy+'" y2="'+yy+'"/><text class="rh-axis" x="264" y="'+(yy+3)+'">'+esc(money(v))+'</text>';}
  for(const [z,kind] of [[secondary,'secondary'],[active,'main']])if(z){
   // The band represents actual high/low boundaries; a single-price zone is a line.
   if(z.high>z.low)svg+='<rect class="rh-band-'+kind+'" x="'+L+'" y="'+y(z.high)+'" width="'+W+'" height="'+Math.max(.3,y(z.low)-y(z.high))+'"/>';
   svg+='<line class="rh-level-'+kind+'" x1="'+L+'" x2="'+R+'" y1="'+y(z.price)+'" y2="'+y(z.price)+'"/>';
  }
- for(const [v,kind] of [[r.target,'target'],[r.stop,'stop']])if(Number.isFinite(v))svg+='<line class="rh-level-'+kind+'" x1="'+L+'" x2="'+R+'" y1="'+y(v)+'" y2="'+y(v)+'"/>';
+ if(nearest){
+  if(nearest.high>nearest.low)svg+='<rect class="rh-band-resistance" x="'+L+'" y="'+y(nearest.high)+'" width="'+W+'" height="'+Math.max(.3,y(nearest.low)-y(nearest.high))+'"/>';
+  svg+='<line class="rh-level-resistance" x1="'+L+'" x2="'+R+'" y1="'+y(nearest.low)+'" y2="'+y(nearest.low)+'"/>';
+ }
+ for(const [v,kind] of [[nearest?null:r.target,'target'],[r.stop,'stop']])if(Number.isFinite(v))svg+='<line class="rh-level-'+kind+'" x1="'+L+'" x2="'+R+'" y1="'+y(v)+'" y2="'+y(v)+'"/>';
  bars.forEach((b,i)=>{const xx=x(i),cl=b.c>=b.o?'rh-candle-up':'rh-candle-down';svg+='<g class="'+cl+'" opacity="'+(b.coverage<.67?.65:1)+'"><title>'+esc(b.t+' · O '+money(b.o)+' H '+money(b.h)+' L '+money(b.l)+' C '+money(b.c))+'</title><line x1="'+xx+'" x2="'+xx+'" y1="'+y(b.h)+'" y2="'+y(b.l)+'" stroke-width=".8"/><rect x="'+(xx-cw/2)+'" y="'+y(Math.max(b.o,b.c))+'" width="'+cw+'" height="'+Math.max(.8,Math.abs(y(b.o)-y(b.c)))+'" stroke="none"/></g>';});
  const change=bars.findIndex((b,i)=>i>0&&b.t.slice(0,10)!==bars[i-1].t.slice(0,10));
  if(change>0){const xx=L+change*step;svg+='<line class="rh-gridline" x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+B+'"/>';}
  svg+='<text class="rh-axis" x="'+L+'" y="190">'+esc(bars[0].t.slice(11,16))+'</text><text class="rh-axis" x="'+R+'" text-anchor="end" y="190">'+esc(bars.at(-1).t.slice(11,16))+' NY</text></svg>';
  const key=(kind,label,value)=>'<div class="rh-chart-key '+kind+'"><i></i><span>'+label+'</span><b>'+esc(value)+'</b></div>';
- const legend=(active?key('main','الدعم',fmtZone(active)):'')+(secondary?key('secondary','التالي',fmtZone(secondary)):'')+(Number.isFinite(r.target)?key('target','الهدف',money(r.target)):'')+(Number.isFinite(r.stop)?key('stop','الوقف',money(r.stop)):'');
+ const legend=(active?key('main','الدعم',fmtZone(active)):'')+(secondary?key('secondary','التالي',fmtZone(secondary)):'')+(nearest?key('resistance','أقرب مقاومة',fmtZone(nearest)):'')+(Number.isFinite(r.target)?key('target','الهدف الأول',money(r.target)):'')+(Number.isFinite(r.stop)?key('stop','الوقف',money(r.stop)):'');
  const same=(a,b)=>a&&b&&a.low===b.low&&a.high===b.high;
  const zoneItem=z=>'<div class="rh-zone-item '+(z.broken?'rh-zone-broken':same(z,active)?'active':'')+'"><b>'+esc(fmtZone(z))+'</b><span>'+esc((z.frames||[]).map(f=>f===60?'1H':f+'M').join(' · '))+'</span><small>'+esc(z.broken?'كسر مؤكد':(z.launch?'شمعة الانطلاق · ':'')+z.touches+' ارتداد مؤكد')+'</small></div>';
  const shown=display.map(zoneItem).join('');
  const other=zones.filter(z=>!display.some(a=>same(z,a)));
  return controls+'<div class="rh-chart-wrap">'+svg+'</div>'+(legend?'<div class="rh-chart-legend">'+legend+'</div>':'')+(shown?'<div class="rh-zone-list">'+shown+'</div>':'')+(other.length?'<details class="rh-more-zones"><summary>بقية الدعوم ('+other.length+')</summary><div class="rh-zone-list">'+other.map(zoneItem).join('')+'</div></details>':'');
+}
+function resistancePanel(r){
+ const zones=r.resistances||[],targets=r.targets||[];
+ const names={strong:'قوية',medium:'متوسطة',single:'رفض واحد'};
+ const kinds={wick:'ذيل علوي',peak:'قمة',body:'رأس جسم'};
+ const item=(z,t,i)=>'<div class="rh-resistance-row"><div><small>'+(t?'الهدف '+(i+1):'مقاومة قريبة')+'</small><b>'+esc(t?money(t.price):'—')+'</b><small>'+esc(t?pct(t.pct):'داخل المنطقة أو قريبة جداً')+'</small></div><div><small>المقاومة الفعلية</small><b>'+esc(money(z.low)+(z.high!==z.low?' – '+money(z.high):''))+'</b><small>'+esc((z.frames||[]).map(f=>f===1440?'1D':f===60?'1H':f+'M').join(' · ')+' · '+(names[z.strength]||'—')+' · '+z.touches+' رفض')+'</small><small>'+esc((z.kinds||[]).map(k=>kinds[k]||k).join(' / '))+'</small></div></div>';
+ const shown=targets.map((t,i)=>item(t.resistance,t,i));
+ if(zones.length&&(!targets.length||zones[0].low!==targets[0].resistance.low))shown.unshift(item(zones[0],null,0));
+ return '<section class="rh-resistance-panel"><h3>المقاومات والأهداف</h3><small class="rh-daily-status">'+(r.daily_resistance_status==='available'?'اليومي + الفريمات المتاحة':'اليومي غير متاح · اعتماد على شموع الساعات الممتدة')+'</small>'+(shown.length?shown.join(''):'<p>لا توجد مقاومة مؤكدة فوق السعر؛ لا هدف مصطنع.</p>')+'</section>';
 }
 function render(){
  if(!data)return;
@@ -56,8 +72,8 @@ function render(){
  const filter=$('rhFilter').value,q=$('rhQuery').value.toUpperCase().trim();
  const selected=rows.filter(r=>(filter==='all'||r.state===filter)&&r.symbol.includes(q));
  $('rhRows').innerHTML=selected.length?selected.map(r=>{
- const metrics=[['ارتفاع الأفتر',pct(r.after_gain)],['من قمة الأفتر',pct(r.pre_change)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الوقف النظري',money(r.stop)],['الهدف النظري',money(r.target)],['إلى الهدف',pct(r.target_pct)],['Available',num(r.available)],['Free Float',num(r.free_float)]];
- return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
+ const metrics=[['ارتفاع الأفتر',pct(r.after_gain)],['من قمة الأفتر',pct(r.pre_change)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الوقف النظري',money(r.stop)],['الهدف الأول',money(r.target)],['إلى الهدف الأول',pct(r.target_pct)],['Available',num(r.available)],['Free Float',num(r.free_float)]];
+ return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+resistancePanel(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
  }).join(''):'<div class="rh-empty">لا توجد فرص مؤكدة ضمن التغطية الحالية.</div>';
 }
 async function load(){

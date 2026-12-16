@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones, broken_zones, select_zone, retain_candidate, merge_result, session_current, pre_stage, current_alerts
+from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones, broken_zones, select_zone, retain_candidate, merge_result, session_current, pre_stage, current_alerts, resistance_zones, resistance_targets, daily_bars
 
 NY=ZoneInfo("America/New_York")
 def chart(rows, splits=None):
@@ -123,6 +123,32 @@ class ReboundTests(unittest.TestCase):
         row=analyze("TEST",chart(self.rows),self.now)
         later=dict(row,stage_at=(self.now+timedelta(minutes=5)).isoformat())
         self.assertEqual(merge_result(row,later,row["session"])["stage_at"],row["stage_at"])
+    def test_actual_resistance_and_target(self):
+        r=analyze("TEST",chart(self.rows),self.now)
+        self.assertTrue(r["resistances"])
+        self.assertEqual(r["resistances"][0]["low"],3.3)
+        self.assertAlmostEqual(r["target"],3.3*.995)
+        self.assertLessEqual(len(r["targets"]),3)
+        self.assertTrue(all(x["price"]<x["resistance"]["low"] for x in r["targets"]))
+        self.assertEqual(r["daily_resistance_status"],"unavailable")
+    def test_no_invented_target_or_fourth_target(self):
+        self.assertEqual(resistance_targets([],2),[])
+        z=[{"low":p,"high":p} for p in (3,4,5,6)]
+        self.assertEqual(len(resistance_targets(z,2)),3)
+        self.assertEqual(resistance_targets([{"low":2,"high":2.01}],2),[])
+    def test_confirmed_break_removes_resistance(self):
+        t=self.rows[1][0]
+        raw=[(2.8,3,2.7,2.8),(2.7,2.8,2.5,2.6),(3.1,3.3,3,3.2),(3.2,3.4,3.1,3.3),(2.9,3.5,2.5,2.7)]
+        bars=[dict(t=t+timedelta(minutes=i*5),o=o,h=h,l=l,c=c) for i,(o,h,l,c) in enumerate(raw)]
+        zones=resistance_zones(bars,[],[],2.7,t+timedelta(minutes=26))
+        self.assertFalse(any(z["low"]<=3<=z["high"] for z in zones))
+    def test_daily_candles_exclude_today_and_pre_split(self):
+        t=self.rows[3][0]
+        rows=[(t-timedelta(days=i),2,3,1,2) for i in (4,3,2,1,0)]
+        split={"s":{"date":int((t-timedelta(days=3)).timestamp())}}
+        d=daily_bars(chart(rows,split),self.now)
+        self.assertEqual(len(d),2)
+        self.assertTrue(all(b["t"].date()<self.now.date() for b in d))
     def test_missing_regular_close(self):
         self.assertIsNone(analyze("TEST",chart(self.rows[1:]),self.now))
 

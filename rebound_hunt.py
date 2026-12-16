@@ -67,6 +67,7 @@ def aggregate(bars, minutes, now):
         low_bar = min(rows,key=lambda b:b["l"])
         result.append({"t":t,"o":rows[0]["o"],"h":max(b["h"] for b in rows),
                        "l":low_bar["l"],"c":rows[-1]["c"],"low_at":low_bar["t"],
+                       "high_at":max(rows,key=lambda b:b["h"])["t"],
                        "coverage":len(rows)/(minutes//5)})
     return result
 
@@ -204,7 +205,117 @@ def pre_stage(pre,zone):
     return "testing"
 
 
-def analyze(symbol, chart, now=None):
+def daily_bars(chart, now):
+    """Prior completed regular-session candles, after the latest observed split."""
+    if not chart:
+        return []
+    try:
+        q=chart["indicators"]["quote"][0]
+        split_days=[datetime.fromtimestamp(int(e.get("date",k)),NY).date()
+                    for k,e in (chart.get("events",{}).get("splits") or {}).items()]
+        cutoff=max(split_days,default=None)
+        rows=[]
+        for i,ts in enumerate(chart.get("timestamp",[])):
+            t=datetime.fromtimestamp(ts,NY)
+            if t.date()>=now.date() or (cutoff and t.date()<=cutoff):
+                continue
+            try:
+                o,h,l,c=[number(q[k][i]) for k in ("open","high","low","close")]
+            except (KeyError,IndexError,TypeError):
+                continue
+            if None in (o,h,l,c) or h<max(o,c) or l>min(o,c):
+                continue
+            rows.append({"t":t,"o":o,"h":h,"l":l,"c":c,"coverage":1,"high_at":t})
+        return sorted({b["t"].date():b for b in rows}.values(),key=lambda b:b["t"])
+    except (KeyError,IndexError,TypeError,ValueError,OverflowError,OSError):
+        return []
+
+
+def resistance_zones(after, pre, daily, price, now):
+    """Observed swing highs and upper-wick rejections, never invented prices.
+    Group nearby levels; one underlying high is one rejection across frames.
+    Use only completed candles and require a subsequent decline."""
+    candidates=[]
+    for seq,tf in [(aggregate(s,f,now),f) for s in (after,pre) for f in (5,15,60)]+[(daily,1440)]:
+        for i,b in enumerate(seq[:-1]):
+            nxt=seq[i+1]
+            prev=seq[i-1] if i else None
+            if b["coverage"]<2/3 or nxt["coverage"]<2/3:
+                continue
+            if tf!=1440:
+                if (nxt["t"]-b["t"]).total_seconds()!=tf*60:
+                    continue
+                if prev and (b["t"]-prev["t"]).total_seconds()!=tf*60:
+                    continue
+            elif (nxt["t"].date()-b["t"].date()).days>5:
+                continue
+            span=b["h"]-b["l"]
+            if span<=0:
+                continue
+            high=b["h"]
+            top=max(b["o"],b["c"])
+            upper_wick=(high-top)/span>=.25
+            pivot=(prev is None or high>=prev["h"]) and high>=nxt["h"]
+            rejected=nxt["c"]<=high*.98 and nxt["h"]<=high
+            if pivot and rejected:
+                at=b["high_at"]
+                candidates.append({"price":high,"tf":tf,"at":at,"kind":"wick" if upper_wick else "peak"})
+                # A body-top is a separate level only when repeated independently.
+                if high>top*1.01 and nxt["c"]<=top*.98:
+                    candidates.append({"price":top,"tf":tf,"at":at,"kind":"body"})
+    groups=[]
+    for c in sorted(candidates,key=lambda c:c["price"]):
+        if not groups or c["price"]>groups[-1][0]["price"]*1.015:
+            groups.append([])
+        groups[-1].append(c)
+    zones=[]
+    for group in groups:
+        times=sorted(set(c["at"] for c in group))
+        distinct=[]
+        for t in times:
+            if not distinct or (t-distinct[-1]).total_seconds()>=900:
+                distinct.append(t)
+        actual=[c for c in group if c["kind"]!="body"]
+        if not actual and len(distinct)<2:
+            continue
+        low=min(c["price"] for c in group)
+        high=max(c["price"] for c in group)
+        latest=max(times)
+        # An earlier broken zone cannot remain a resistance merely because
+        # its original high is still present in the historical data.
+        def confirmed_break(seq, daily_frame=False):
+            for a,b in zip(seq,seq[1:]):
+                contiguous=((b["t"]-a["t"]).total_seconds()==300 if not daily_frame
+                            else 0<(b["t"].date()-a["t"].date()).days<=5)
+                if contiguous and a["t"]>latest and a["c"]>high and b["c"]>high:
+                    return True
+            return False
+        if high<=price or any(confirmed_break(s) for s in (after,pre)) or confirmed_break(daily,True):
+            continue
+        frames=sorted(set(c["tf"] for c in group))
+        touches=len(distinct)
+        zones.append({"low":low,"high":high,"price":round(median([c["price"] for c in group]),8),
+                      "frames":frames,"touches":touches,"kinds":sorted(set(c["kind"] for c in group)),
+                      "strength":"strong" if touches>=3 or (touches>=2 and len(frames)>=2) else
+                                 "medium" if touches>=2 or len(frames)>=2 else "single",
+                      "last_rejection":latest.isoformat()})
+    return sorted(zones,key=lambda z:(z["low"],z["high"]))
+
+
+def resistance_targets(zones, price):
+    """At most three actual overhead zones, 0.5% before their lower boundary."""
+    result=[]
+    for z in zones:
+        target=round(z["low"]*.995,8)
+        if target<=price:
+            continue
+        result.append({"price":target,"pct":pct(target,price),"resistance":z})
+        if len(result)>=3:
+            break
+    return result
+
+
+def analyze(symbol, chart, now=None, daily_chart=None):
     now = (now or datetime.now(timezone.utc)).astimezone(NY)
     bars = bars_from_chart(chart, now)
     # Standard full-day close must be an observed completed 15:55 bar.
@@ -260,13 +371,17 @@ def analyze(symbol, chart, now=None):
         state=pre_stage(pre,zone)
         if not active_pre or not recent:
             state="stale"
-    target = min(peak, pre[0]["o"]) if pre else peak
-    stop = zone["low"]*.99 if zone else None
-    if target <= price:
-        target = None
-    if state == "ready" and (not target or pct(target, price) < 20 or not stop
-                              or target-price < 2*(price-stop)):
-        state = "testing"
+    daily=daily_bars(daily_chart,now)
+    resistances=resistance_zones(after,pre,daily,price,now)
+    targets=resistance_targets(resistances,price)
+    target=targets[0]["price"] if targets else None
+    # If the price is already inside the nearest resistance, do not skip it
+    # and falsely present a distant target as unobstructed upside.
+    nearest_clear=bool(resistances and resistances[0]["low"]*.995>price)
+    stop=zone["low"]*.99 if zone else None
+    if state=="ready" and (not nearest_clear or not target or pct(target,price)<20
+                            or not stop or target-price<2*(price-stop)):
+        state="testing"
     # Stage age refers to completed data, not worker wall-clock time.
     stage_at=(last["t"]+timedelta(minutes=5)).isoformat()
     return {"symbol": symbol, "session": day.isoformat(), "after_gain": gain,
@@ -278,7 +393,9 @@ def analyze(symbol, chart, now=None):
             "recent": recent, "path": [b["c"] for b in (after+pre)][-120:],
             "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),
             "pre_session":pre[0]["t"].date().isoformat() if pre else None,
-            "stage_at":stage_at,"support_version":3}
+            "stage_at":stage_at,"support_version":3,
+            "resistances":resistances,"targets":targets,"daily_resistance_status":"available" if len(daily)>=2 else "unavailable",
+            "pre_open_reference":pre[0]["o"] if pre else None,"resistance_version":1}
 
 
 def view():
@@ -418,6 +535,7 @@ async def worker(get_tracked, massive_get):
         pass
     await asyncio.sleep(20)
     attempts={}
+    daily_cache={}
     last_discovery=0
     last_saved=None
     coverage="tracked"
@@ -437,6 +555,9 @@ async def worker(get_tracked, massive_get):
                 for sym,item in list(QUEUE.items()):
                     if not session_current(item.get("session"),local):
                         QUEUE.pop(sym,None)
+                for sym in list(daily_cache):
+                    if not session_current(daily_cache[sym][0],local):
+                        daily_cache.pop(sym,None)
                 for sym,row in list(CACHE.items()):
                     if row.get("support_version")!=3 or not session_current(row.get("session"),local):
                         CACHE.pop(sym,None)
@@ -464,6 +585,7 @@ async def worker(get_tracked, massive_get):
                 for sym,row in CACHE.items():
                     retain_candidate(QUEUE,sym,row["session"],row["after_gain"])
                 if active:
+                    daily_budget=1
                     # Three serial probes/cycle. During pre-market, verified names
                     # first; no new pre-market movers enter the discovery queue.
                     due=[s for s in QUEUE if time.time()-attempts.get(s,0)>90
@@ -482,6 +604,28 @@ async def worker(get_tracked, massive_get):
                                 continue
                             row=analyze(sym,result,datetime.now(timezone.utc))
                             if row and row["session"]==session and row["price"]<10:
+                                # One additional daily request per cycle, only for
+                                # verified after-hours candidates, cached by session.
+                                saved_daily=daily_cache.get(sym)
+                                if saved_daily and saved_daily[0]!=session:
+                                    saved_daily=None
+                                if daily_budget and (not saved_daily or
+                                        (not saved_daily[2] and time.time()-saved_daily[1]>900)):
+                                    daily_budget-=1
+                                    dchart=None
+                                    try:
+                                        dr=await client.get("https://query1.finance.yahoo.com/v8/finance/chart/"+sym,
+                                            params={"range":"3mo","interval":"1d","includePrePost":"false","events":"splits"})
+                                        dr.raise_for_status()
+                                        dchart=(dr.json().get("chart",{}).get("result") or [None])[0]
+                                        if not daily_bars(dchart,datetime.now(timezone.utc)):
+                                            dchart=None
+                                    except Exception:
+                                        pass
+                                    saved_daily=(session,time.time(),dchart)
+                                    daily_cache[sym]=saved_daily
+                                if saved_daily and saved_daily[2]:
+                                    row=analyze(sym,result,datetime.now(timezone.utc),saved_daily[2]) or row
                                 CACHE[sym]=merge_result(CACHE.get(sym),row,session)
                             elif not (CACHE.get(sym,{}).get("state")=="failed" and CACHE.get(sym,{}).get("pre_session")):
                                 CACHE.pop(sym,None)
