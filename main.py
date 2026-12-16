@@ -25,6 +25,7 @@ import focus
 import hunt
 import quiet_hunt
 import market_pulse
+import rebound_hunt
 import economic_calendar
 import watch_journal
 from support_chart import worker as support_chart_worker, get as support_chart_get, retest_signal as support_retest_signal
@@ -627,6 +628,7 @@ async def startup():
     low_float.restore()
     asyncio.create_task(watch_journal.worker(_watch_rows))
     asyncio.create_task(market_pulse.worker(_pulse_groups, _pulse_split_dates))
+    asyncio.create_task(rebound_hunt.worker(_rebound_candidates, low_float.massive_get))
     asyncio.create_task(economic_calendar.worker())
     asyncio.create_task(hunt.worker(UNIVERSE,HISTORY,QUOTES,BORROW,ANALYTICS,SUPPORT_PATTERN_CACHE))
     asyncio.create_task(quiet_hunt.worker(UNIVERSE,HISTORY,QUOTES,BORROW,_quiet_rsi,SUPPORT_PATTERN_CACHE))
@@ -2058,3 +2060,24 @@ async def watch_plans_script():
 @app.get('/assets/watch-plans.css')
 async def watch_plans_style():
     return Response((Path(__file__).parent/'watch-plans.css').read_text('utf-8'),media_type='text/css')
+
+def _rebound_candidates():
+    # Read-only snapshot from the existing engines, with no changes to their feeds.
+    out = {}
+    for sym, q in list(QUOTES.items()):
+        out[sym] = {**q, "available": (BORROW.get(sym) or {}).get("available"),
+                    "free_float": (FUNDAMENTALS.get(sym) or {}).get("free_float")}
+    for sym, row in list(low_float.ROWS.items()):
+        q = row.get("price") or row.get("quote") or {}
+        if isinstance(q, dict):
+            out.setdefault(sym, {**q, "free_float": row.get("free_float"),
+                                "available": (row.get("borrow") or {}).get("available")})
+    return out
+
+@app.get('/api/rebound-hunt')
+async def rebound_data():
+    return rebound_hunt.view()
+
+@app.get('/assets/rebound-hunt.js')
+async def rebound_script():
+    return Response((Path(__file__).parent/'rebound-hunt.js').read_text('utf-8'), media_type='application/javascript')
