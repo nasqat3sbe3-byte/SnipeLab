@@ -1,7 +1,7 @@
 name: SnipeLab 2 validation
 on:
   push:
-    branches: [snipelab-2-mobile-rebuild, work/rebound-hunt-2026-12-16]
+    branches: [snipelab-2-mobile-rebuild, work/rebound-hunt-2026-12-16, work/black-gold-wicks-2026-12-16]
   pull_request:
     branches: [main]
 jobs:

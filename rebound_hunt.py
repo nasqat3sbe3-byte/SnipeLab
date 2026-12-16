@@ -4,6 +4,7 @@ import math
 import os
 import re
 import time
+from statistics import median
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
@@ -47,7 +48,98 @@ def bars_from_chart(chart, now):
             rows.append({"t": dt, "o": o, "h": h, "l": l, "c": c})
         except (KeyError, IndexError, TypeError, ValueError):
             continue
-    return sorted(rows, key=lambda b: b["t"])
+    return sorted({b["t"]: b for b in rows}.values(), key=lambda b: b["t"])
+
+
+def aggregate(bars, minutes, now):
+    """Aggregate observed 5m OHLC, aligned to exchange-local session clocks.
+    No overnight joins, forward fills or unfinished candles."""
+    groups = {}
+    for b in bars:
+        t = b["t"]
+        start = t.replace(minute=t.minute // minutes * minutes, second=0, microsecond=0)
+        groups.setdefault(start, []).append(b)
+    result = []
+    for t, rows in sorted(groups.items()):
+        if t + timedelta(minutes=minutes) > now:
+            continue
+        rows.sort(key=lambda b:b["t"])
+        low_bar = min(rows,key=lambda b:b["l"])
+        result.append({"t":t,"o":rows[0]["o"],"h":max(b["h"] for b in rows),
+                       "l":low_bar["l"],"c":rows[-1]["c"],"low_at":low_bar["t"],
+                       "coverage":len(rows)/(minutes//5)})
+    return result
+
+
+def support_zones(after, launch, peak, now):
+    """Find confirmed lower-wick rejections, then merge bounded price zones.
+    Multiple timeframes of the same underlying low count as one observation."""
+    frames = {5:aggregate(after,5,now),15:aggregate(after,15,now),60:aggregate(after,60,now)}
+    launch_bar = after[launch]
+    candidates = [{"price":launch_bar["l"],"tf":5,"at":launch_bar["t"],
+                   "launch":True,"wick":False}]
+    for tf, seq in frames.items():
+        for i in range(1,len(seq)-2):
+            b = seq[i]
+            if b["coverage"] < (1 if tf==5 else 2/3):
+                continue
+            before, after1, after2 = seq[i-1],seq[i+1],seq[i+2]
+            if any((y["t"]-x["t"]).total_seconds()!=tf*60
+                   for x,y in ((before,b),(b,after1),(after1,after2))):
+                continue
+            span = b["h"]-b["l"]
+            if span<=0 or b["l"]>=peak:
+                continue
+            lower_wick = min(b["o"],b["c"])-b["l"]
+            pivot = b["l"]<=min(before["l"],after1["l"],after2["l"])
+            rejection = lower_wick/span>=.25 and (b["c"]-b["l"])/span>=.55
+            bounce = max(after1["c"],after2["c"])>=b["l"]*1.02
+            if pivot and rejection and bounce:
+                candidates.append({"price":b["l"],"tf":tf,"at":b["low_at"],
+                                   "launch":False,"wick":True})
+    # Launch candle is a candidate, not a confirmed lower-wick rejection.
+    # Higher-frame confluence for a launch requires observed underlying candles.
+    for tf in (15,60):
+        for b in frames[tf]:
+            if (b["coverage"]>=2/3 and b["low_at"]==launch_bar["t"]
+                    and b["l"]==launch_bar["l"] and b["c"]>=b["l"]*1.02
+                    and b["h"]>b["l"] and (min(b["o"],b["c"])-b["l"])/(b["h"]-b["l"])>=.25):
+                candidates.append({"price":b["l"],"tf":tf,"at":b["low_at"],"launch":True,"wick":True})
+    ranges=[(b["h"]-b["l"])/b["c"] for b in after if b["c"]>0]
+    tolerance=max(.01,min(.02,median(ranges)*.35 if ranges else .01))
+    groups=[]
+    for item in sorted(candidates,key=lambda x:x["price"]):
+        if not 0<item["price"]<peak:
+            continue
+        if not groups or item["price"]>groups[-1][0]["price"]*(1+tolerance):
+            groups.append([])
+        groups[-1].append(item)
+    zones=[]
+    for group in groups:
+        low=min(x["price"] for x in group)
+        high=max(x["price"] for x in group)
+        # One continuous cluster of lows is one test, even across timeframes.
+        times=sorted(set(x["at"] for x in group if x["wick"]))
+        touches=0
+        last=None
+        for t in times:
+            if last is None or (t-last).total_seconds()>=900:
+                touches+=1
+            last=t
+        frames_hit=sorted(set(x["tf"] for x in group))
+        zones.append({"low":low,"high":high,"price":round(median(sorted(set(x["price"] for x in group))),8),
+                      "frames":frames_hit,"touches":touches,"launch":any(x["launch"] for x in group),
+                      "wick":any(x["wick"] for x in group),"formed_at":min(x["at"] for x in group).isoformat()})
+    return sorted(zones,key=lambda z:z["high"],reverse=True)
+
+
+def public_candles(after,pre,now):
+    result={}
+    for tf in (5,15,60):
+        rows=aggregate(after,tf,now)+aggregate(pre,tf,now)
+        result[str(tf)]=[{"t":b["t"].isoformat(),"o":b["o"],"h":b["h"],"l":b["l"],
+                          "c":b["c"],"coverage":round(b["coverage"],2)} for b in rows][-120:]
+    return result
 
 
 def analyze(symbol, chart, now=None):
@@ -84,34 +176,40 @@ def analyze(symbol, chart, now=None):
     run = after[:peak_i+1]
     launch = next((i for i,b in enumerate(run)
                    if b["c"] >= close["c"]*1.10 or b["c"] >= b["o"]*1.10), 0)
-    supports = [run[launch]["l"]]
-    supports += [run[i]["l"] for i in range(max(1,launch),len(run)-1)
-                 if run[i]["l"] <= min(run[i-1]["l"],run[i+1]["l"])]
-    supports = sorted(set(s for s in supports if s < peak), reverse=True)
+    zones = support_zones(after,launch,peak,now)
     # A pre-market on the next observed exchange date; no mixing sessions.
     later = [b for b in bars if b["t"].date() > day and 240 <= minute(b["t"]) < 570]
     pre = [b for b in later if b["t"].date() == later[0]["t"].date()] if later else []
     price = (pre or after)[-1]["c"]
     last = (pre or after)[-1]
     state = "detected"
-    support = next((s for s in supports if price >= s*0.99), supports[-1] if supports else None)
+    for z in zones:
+        z["broken"]=any(a["c"]<z["low"]*.99 and b["c"]<z["low"]*.99
+                       and (b["t"]-a["t"]).total_seconds()==300
+                       for a,b in zip(pre,pre[1:]))
+    zone = next((z for z in zones if not z["broken"] and price>=z["low"]*.99),None)
+    if zone is None:
+        zone = next((z for z in zones if not z["broken"]),None)
+    support = zone["price"] if zone else None
     distance = pct(price, support) if support else None
     active_pre = bool(pre and pre[-1]["t"].date() == now.date() and 240 <= minute(now) < 570)
     recent = (now - last["t"]).total_seconds() <= 1200
-    if pre and support:
+    if pre and not zone:
+        state = "failed" if zones else "detected"
+    if pre and zone:
         state = "pullback"
-        if price < support*.99:
-            state = "failed"
-        elif abs(distance) <= 5:
+        if price < zone["low"]*.99:
+            state = "testing"
+        elif price <= zone["high"]*1.05:
             state = "testing"
             pair = pre[-2:]
             if (active_pre and recent and len(pair)==2
                     and (pair[1]["t"]-pair[0]["t"]).total_seconds()==300
-                    and all(support*.99 <= b["l"] <= support*1.05
-                            and support <= b["c"] <= support*1.05 for b in pair)):
+                    and any(zone["low"]*.99<=b["l"]<=zone["high"]*1.05 for b in pair)
+                    and all(b["l"]>=zone["low"]*.99 and zone["high"]<=b["c"]<=zone["high"]*1.05 for b in pair)):
                 state = "ready"
     target = min(peak, pre[0]["o"]) if pre else peak
-    stop = support*.99 if support else None
+    stop = zone["low"]*.99 if zone else None
     if target <= price:
         target = None
     if state == "ready" and (not target or pct(target, price) < 20 or not stop
@@ -123,7 +221,8 @@ def analyze(symbol, chart, now=None):
             "distance": distance, "stop": stop, "target": target,
             "target_pct": pct(target, price) if target else None, "state": state,
             "launch_at": run[launch]["t"].isoformat(), "last_bar": last["t"].isoformat(),
-            "recent": recent, "path": [b["c"] for b in (after+pre)][-120:]}
+            "recent": recent, "path": [b["c"] for b in (after+pre)][-120:],
+            "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),"support_version":2}
 
 
 def view():
@@ -143,7 +242,7 @@ def view():
             age = (now-datetime.fromisoformat(row["last_bar"])).total_seconds()
         except (ValueError, KeyError, TypeError):
             age = 999999
-        if row["state"] == "ready" and (age > 1200 or not 240 <= minute(local) < 570
+        if row["state"] == "ready" and (row.get("support_version")!=2 or age > 1200 or not 240 <= minute(local) < 570
                                           or out.get("status") != "ok"):
             row["state"] = "testing"
         row["recent"] = age <= 1200 and snapshot_age <= 120
