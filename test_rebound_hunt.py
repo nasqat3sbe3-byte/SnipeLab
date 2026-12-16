@@ -128,6 +128,7 @@ class ReboundTests(unittest.TestCase):
         self.assertTrue(r["resistances"])
         self.assertEqual(r["resistances"][0]["low"],3.3)
         self.assertAlmostEqual(r["target"],3.3*.995)
+        self.assertTrue(any(z["high"]==4 for z in r["resistances"]))
         self.assertLessEqual(len(r["targets"]),3)
         self.assertTrue(all(x["price"]<x["resistance"]["low"] for x in r["targets"]))
         self.assertEqual(r["daily_resistance_status"],"unavailable")

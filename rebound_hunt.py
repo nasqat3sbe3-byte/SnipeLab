@@ -263,6 +263,15 @@ def resistance_zones(after, pre, daily, price, now):
                 # A body-top is a separate level only when repeated independently.
                 if high>top*1.01 and nxt["c"]<=top*.98:
                     candidates.append({"price":top,"tf":tf,"at":at,"kind":"body"})
+    # The closing after-hours candle can itself be the session high.
+    # Require observed rejection in the next pre-market, not an assumed open.
+    if after and pre:
+        peak_bar=max(after,key=lambda b:b["h"])
+        peak=peak_bar["h"]
+        if peak_bar is after[-1] and pre[0]["h"]<=peak and pre[0]["c"]<=peak*.98:
+            span=peak_bar["h"]-peak_bar["l"]
+            wick=span>0 and (peak-max(peak_bar["o"],peak_bar["c"]))/span>=.25
+            candidates.append({"price":peak,"tf":5,"at":peak_bar["t"],"kind":"wick" if wick else "peak"})
     groups=[]
     for c in sorted(candidates,key=lambda c:c["price"]):
         if not groups or c["price"]>groups[-1][0]["price"]*1.015:
@@ -374,10 +383,10 @@ def analyze(symbol, chart, now=None, daily_chart=None):
     daily=daily_bars(daily_chart,now)
     resistances=resistance_zones(after,pre,daily,price,now)
     targets=resistance_targets(resistances,price)
-    target=targets[0]["price"] if targets else None
     # If the price is already inside the nearest resistance, do not skip it
     # and falsely present a distant target as unobstructed upside.
     nearest_clear=bool(resistances and resistances[0]["low"]*.995>price)
+    target=targets[0]["price"] if targets and nearest_clear else None
     stop=zone["low"]*.99 if zone else None
     if state=="ready" and (not nearest_clear or not target or pct(target,price)<20
                             or not stop or target-price<2*(price-stop)):

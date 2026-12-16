@@ -55,8 +55,9 @@ function resistancePanel(r){
  const names={strong:'قوية',medium:'متوسطة',single:'رفض واحد'};
  const kinds={wick:'ذيل علوي',peak:'قمة',body:'رأس جسم'};
  const item=(z,t,i)=>'<div class="rh-resistance-row"><div><small>'+(t?'الهدف '+(i+1):'مقاومة قريبة')+'</small><b>'+esc(t?money(t.price):'—')+'</b><small>'+esc(t?pct(t.pct):'داخل المنطقة أو قريبة جداً')+'</small></div><div><small>المقاومة الفعلية</small><b>'+esc(money(z.low)+(z.high!==z.low?' – '+money(z.high):''))+'</b><small>'+esc((z.frames||[]).map(f=>f===1440?'1D':f===60?'1H':f+'M').join(' · ')+' · '+(names[z.strength]||'—')+' · '+z.touches+' رفض')+'</small><small>'+esc((z.kinds||[]).map(k=>kinds[k]||k).join(' / '))+'</small></div></div>';
+ const blocked=zones.length&&(!targets.length||zones[0].low!==targets[0].resistance.low);
  const shown=targets.map((t,i)=>item(t.resistance,t,i));
- if(zones.length&&(!targets.length||zones[0].low!==targets[0].resistance.low))shown.unshift(item(zones[0],null,0));
+ if(blocked)shown.unshift(item(zones[0],null,0),'<p>الأهداف الأعلى مشروطة باختراق المقاومة القريبة أولاً.</p>');
  return '<section class="rh-resistance-panel"><h3>المقاومات والأهداف</h3><small class="rh-daily-status">'+(r.daily_resistance_status==='available'?'اليومي + الفريمات المتاحة':'اليومي غير متاح · اعتماد على شموع الساعات الممتدة')+'</small>'+(shown.length?shown.join(''):'<p>لا توجد مقاومة مؤكدة فوق السعر؛ لا هدف مصطنع.</p>')+'</section>';
 }
 function render(){
