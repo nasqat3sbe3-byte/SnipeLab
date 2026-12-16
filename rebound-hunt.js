@@ -47,8 +47,8 @@ function render(){
  if(!data)return;
  const fresh=data.generated_at && Date.now()-Date.parse(data.generated_at)<120000;
  $('rhStatus').textContent=!fresh?'البيانات متأخرة أو قيد التجهيز':data.status==='closed'?'خارج ساعات الأفتر والبري':data.status==='ok'?'رصد الساعات الممتدة · تحديث تلقائي':'تعذر تحديث الرصد';
- $('rhCoverage').textContent=(data.coverage==='snapshot_candidates'?'مرشحو لقطة الأسهم الأمريكية + الأسهم المتابعة':'نطاق الأسهم المتابعة فقط؛ تغطية السوق الكامل غير مؤكدة')+' · المرشحون: '+num(data.candidate_count)+(data.generated_at?' · '+new Date(data.generated_at).toLocaleTimeString('ar-SA'):'');
- const rows=(data.rows||[]).map(r=>({...r,state:!fresh&&r.state==='ready'?'testing':r.state}));
+ $('rhCoverage').textContent=(data.coverage==='snapshot_candidates'?'مرشحو لقطة الأسهم الأمريكية + الأسهم المتابعة':'نطاق الأسهم المتابعة فقط؛ تغطية السوق الكامل غير مؤكدة')+' · المرشحون: '+num(data.candidate_count)+' · المستبعدة بكسر الدعوم: '+num(data.excluded_count)+(data.generated_at?' · '+new Date(data.generated_at).toLocaleTimeString('ar-SA'):'');
+ const rows=(data.rows||[]).filter(r=>r.state!=='failed').map(r=>({...r,state:!fresh&&r.state==='ready'?'testing':r.state}));
  $('rhCounts').innerHTML=[['all','المرصودة'],['pullback','التصحيح'],['testing','اختبار الدعم'],['ready','الأجهز']].map(([k,l])=>'<button type="button" data-rh-filter="'+k+'"><b>'+rows.filter(r=>k==='all'||r.state===k).length+'</b><small>'+l+'</small></button>').join('');
  const filter=$('rhFilter').value,q=$('rhQuery').value.toUpperCase().trim();
  const selected=rows.filter(r=>(filter==='all'||r.state===filter)&&r.symbol.includes(q));

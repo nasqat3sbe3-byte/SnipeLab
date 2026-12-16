@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones
+from rebound_hunt import analyze, snapshot_candidates, aggregate, support_zones, broken_zones, select_zone, retain_candidate, merge_result, session_current
 
 NY=ZoneInfo("America/New_York")
 def chart(rows, splits=None):
@@ -30,7 +30,13 @@ class ReboundTests(unittest.TestCase):
         split={"x":{"date":int(self.rows[3][0].timestamp())}}
         self.assertIsNone(analyze("TEST",chart(self.rows,split),self.now))
     def test_snapshot_only_prefilter(self):
-        self.assertIn("TEST",snapshot_candidates({"tickers":[{"ticker":"TEST","day":{"h":4,"c":2},"prevDay":{"c":2}}]}))
+        t=self.rows[0][0]+timedelta(minutes=15)
+        stamp=int(t.timestamp()*1000)
+        p={"tickers":[{"ticker":"TEST","day":{"h":4,"c":2},"min":{"h":3,"t":stamp}},
+                      {"ticker":"REG","day":{"h":8,"c":2},"min":{"h":8,"t":int((t-timedelta(hours=2)).timestamp()*1000)}},
+                      {"ticker":"PRE","day":{"c":2},"min":{"h":8,"t":int((t-timedelta(hours=10)).timestamp()*1000)}}]}
+        self.assertEqual(snapshot_candidates(p,t+timedelta(minutes=1)),{"TEST":50.0})
+        self.assertEqual(snapshot_candidates(p,t+timedelta(days=1)),{})
     def test_real_ohlc_aggregation_and_incomplete_bucket(self):
         t=datetime(2026,12,14,16,0,tzinfo=NY)
         bars=[{"t":t+timedelta(minutes=5*i),"o":2+i*.1,"h":3+i*.1,"l":1.9-i*.1,"c":2.1+i*.1} for i in range(3)]
@@ -52,7 +58,49 @@ class ReboundTests(unittest.TestCase):
         r=analyze("TEST",chart(self.rows),self.now)
         self.assertEqual(set(r["candles"]),{"5","15","60"})
         self.assertEqual(r["active_zone"]["low"],2)
-        self.assertEqual(r["support_version"],2)
+        self.assertEqual(r["support_version"],3)
+    def test_wick_and_single_close_do_not_break(self):
+        t=self.rows[3][0]
+        zones=[{"low":2,"formed_at":self.rows[1][0].isoformat()}]
+        pre=[dict(t=t,l=1.8,c=2.05),dict(t=t+timedelta(minutes=5),l=1.8,c=1.9)]
+        broken_zones(zones,[],pre,self.rows[2][0])
+        self.assertFalse(zones[0]["broken"])
+        pre.append(dict(t=t+timedelta(minutes=10),l=1.8,c=2.02))
+        broken_zones(zones,[],pre,self.rows[2][0])
+        self.assertFalse(zones[0]["broken"])
+    def test_two_closes_switch_to_lower_then_exclude(self):
+        t=self.rows[3][0]
+        zones=[{"low":2,"formed_at":self.rows[1][0].isoformat()},
+               {"low":1.5,"formed_at":self.rows[1][0].isoformat()}]
+        pre=[dict(t=t,c=1.9),dict(t=t+timedelta(minutes=5),c=1.89)]
+        broken_zones(zones,[],pre,self.rows[2][0])
+        self.assertEqual(select_zone(zones)["low"],1.5)
+        pre += [dict(t=t+timedelta(minutes=10),c=1.4),dict(t=t+timedelta(minutes=15),c=1.39)]
+        broken_zones(zones,[],pre,self.rows[2][0])
+        self.assertIsNone(select_zone(zones))
+    def test_gap_is_not_confirmed_break(self):
+        t=self.rows[3][0]
+        zones=[{"low":2,"formed_at":self.rows[1][0].isoformat()}]
+        broken_zones(zones,[],[dict(t=t,c=1.9),dict(t=t+timedelta(minutes=10),c=1.9)],self.rows[2][0])
+        self.assertFalse(zones[0]["broken"])
+    def test_failed_session_cannot_reenter(self):
+        old={"session":"2026-12-14","pre_session":"2026-12-15","state":"failed"}
+        fresh={"session":"2026-12-14","state":"ready"}
+        self.assertIs(merge_result(old,fresh,"2026-12-14"),old)
+        self.assertIs(merge_result(old,fresh,"2026-12-15"),fresh)
+    def test_queue_retains_after_peak(self):
+        queue={}
+        retain_candidate(queue,"TEST","2026-12-14",80)
+        retain_candidate(queue,"TEST","2026-12-14",0)
+        self.assertEqual(queue["TEST"]["gain"],80)
+        self.assertTrue(session_current("2026-12-14",self.now))
+        self.assertFalse(session_current("2026-12-11",self.now))
+    def test_only_premarket_gain_does_not_qualify(self):
+        rows=list(self.rows)
+        d=rows[0][0]
+        rows[1]=(d+timedelta(minutes=5),2,2.4,2,2.35)
+        rows[2]=(d+timedelta(minutes=10),2.35,2.5,2.3,2.4)
+        self.assertIsNone(analyze("TEST",chart(rows),self.now))
     def test_missing_regular_close(self):
         self.assertIsNone(analyze("TEST",chart(self.rows[1:]),self.now))
 

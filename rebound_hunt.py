@@ -142,6 +142,32 @@ def public_candles(after,pre,now):
     return result
 
 
+def broken_zones(zones, after, pre, peak_at):
+    """Two consecutive completed 5m closes below the lower wick zone.
+    A wick alone never breaks a zone; missing intervals do not confirm a break.
+    Do not apply earlier candles to a zone that has not formed yet."""
+    for z in zones:
+        formed = datetime.fromisoformat(z["formed_at"])
+        threshold = z["low"]*.99
+        z["broken"] = False
+        z["broken_at"] = None
+        for seq in (after, pre):
+            for a,b in zip(seq,seq[1:]):
+                if (a["t"]>=max(formed,peak_at) and a["c"]<threshold and b["c"]<threshold
+                        and (b["t"]-a["t"]).total_seconds()==300):
+                    z["broken"] = True
+                    z["broken_at"] = b["t"].isoformat()
+                    break
+            if z["broken"]:
+                break
+    return zones
+
+
+def select_zone(zones):
+    """Keep monitoring the highest remaining zone until an actual break."""
+    return next((z for z in zones if not z["broken"]), None)
+
+
 def analyze(symbol, chart, now=None):
     now = (now or datetime.now(timezone.utc)).astimezone(NY)
     bars = bars_from_chart(chart, now)
@@ -153,7 +179,7 @@ def analyze(symbol, chart, now=None):
         return None
     close = closes[-1]
     day = close["t"].date()
-    if (now.date() - day).days > 4:
+    if (now.date() - day).days > 4 or (minute(now)>=960 and day!=now.date()):
         return None
     # Reject split events at either end of the comparison (or in between).
     for key, event in (chart.get("events", {}).get("splits") or {}).items():
@@ -169,7 +195,7 @@ def analyze(symbol, chart, now=None):
     peak_i = max(range(len(after)), key=lambda i: after[i]["h"])
     peak = after[peak_i]["h"]
     gain = pct(peak, close["c"])
-    if gain < 50:
+    if peak < close["c"]*1.50:
         return None
     # Launch: first completed candle with a >=10% body or a close >=10% above
     # regular close. Local pullback lows before the peak supply support levels.
@@ -180,21 +206,19 @@ def analyze(symbol, chart, now=None):
     # A pre-market on the next observed exchange date; no mixing sessions.
     later = [b for b in bars if b["t"].date() > day and 240 <= minute(b["t"]) < 570]
     pre = [b for b in later if b["t"].date() == later[0]["t"].date()] if later else []
+    # No previous pre-market can be recycled into today's opportunity.
+    if pre and pre[0]["t"].date()!=now.date():
+        return None
     price = (pre or after)[-1]["c"]
     last = (pre or after)[-1]
     state = "detected"
-    for z in zones:
-        z["broken"]=any(a["c"]<z["low"]*.99 and b["c"]<z["low"]*.99
-                       and (b["t"]-a["t"]).total_seconds()==300
-                       for a,b in zip(pre,pre[1:]))
-    zone = next((z for z in zones if not z["broken"] and price>=z["low"]*.99),None)
-    if zone is None:
-        zone = next((z for z in zones if not z["broken"]),None)
+    broken_zones(zones,after,pre,after[peak_i]["t"])
+    zone = select_zone(zones)
     support = zone["price"] if zone else None
     distance = pct(price, support) if support else None
     active_pre = bool(pre and pre[-1]["t"].date() == now.date() and 240 <= minute(now) < 570)
     recent = (now - last["t"]).total_seconds() <= 1200
-    if pre and not zone:
+    if not zone:
         state = "failed" if zones else "detected"
     if pre and zone:
         state = "pullback"
@@ -222,7 +246,9 @@ def analyze(symbol, chart, now=None):
             "target_pct": pct(target, price) if target else None, "state": state,
             "launch_at": run[launch]["t"].isoformat(), "last_bar": last["t"].isoformat(),
             "recent": recent, "path": [b["c"] for b in (after+pre)][-120:],
-            "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),"support_version":2}
+            "zones":zones,"active_zone":zone,"candles":public_candles(after,pre,now),
+            "pre_session":pre[0]["t"].date().isoformat() if pre else None,
+            "support_version":3}
 
 
 def view():
@@ -238,11 +264,13 @@ def view():
         out["status"] = "stale"
     for item in out.get("rows", []):
         row = dict(item)
+        if row.get("state")=="failed" or row.get("support_version")!=3:
+            continue
         try:
             age = (now-datetime.fromisoformat(row["last_bar"])).total_seconds()
         except (ValueError, KeyError, TypeError):
             age = 999999
-        if row["state"] == "ready" and (row.get("support_version")!=2 or age > 1200 or not 240 <= minute(local) < 570
+        if row["state"] == "ready" and (row.get("support_version")!=3 or age > 1200 or not 240 <= minute(local) < 570
                                           or out.get("status") != "ok"):
             row["state"] = "testing"
         row["recent"] = age <= 1200 and snapshot_age <= 120
@@ -251,76 +279,135 @@ def view():
     return out
 
 
-def snapshot_candidates(payload):
-    found = {}
+def observed_time(value, divisor):
+    try:
+        return datetime.fromtimestamp(float(value)/divisor,NY)
+    except (TypeError,ValueError,OverflowError,OSError):
+        return None
+
+
+def snapshot_candidates(payload, now=None):
+    """One market-wide snapshot is a prefilter, never a verified signal.
+    Compare timestamped AFTER prints with the regular-session close (day.c).
+    Never use day.h, previous close, regular or pre-market moves for discovery.
+    Retain a 35% prefilter to allow for feed differences; Yahoo verifies 50%."""
+    now=(now or datetime.now(timezone.utc)).astimezone(NY)
+    found={}
     for item in payload.get("tickers") or []:
-        symbol = str(item.get("ticker") or "")
+        symbol=str(item.get("ticker") or "")
         if not SYMBOL.fullmatch(symbol):
             continue
-        day = item.get("day") or {}
-        prev = number((item.get("prevDay") or {}).get("c"))
-        close = number(day.get("c"))
-        high = number(day.get("h"))
-        trade = number((item.get("lastTrade") or {}).get("p"))
-        ratios = [pct(x, y) for x in (high, trade, close) for y in (prev, close)
-                  if x is not None and y is not None]
-        if ratios and max(ratios) >= 35:
-            found[symbol] = max(ratios)
+        close=number((item.get("day") or {}).get("c"))
+        if close is None:
+            continue
+        m=item.get("min") or {}
+        trade=item.get("lastTrade") or {}
+        values=[]
+        for value,stamp,divisor in ((m.get("h"),m.get("t"),1000),(trade.get("p"),trade.get("t"),1_000_000_000)):
+            t=observed_time(stamp,divisor)
+            v=number(value)
+            if t and v and t.date()==now.date() and 960<=minute(t)<1200 and t<=now:
+                values.append(pct(v,close))
+        if values and max(values)>=35:
+            found[symbol]=max(values)
     return found
+
+
+def retain_candidate(queue,symbol,session,gain):
+    old=queue.get(symbol)
+    if not old or old.get("session")!=session or gain>old.get("gain",0):
+        queue[symbol]={"session":session,"gain":gain}
+
+
+def merge_result(old,row,session):
+    # Once all supports have broken in pre-market, never re-enter that session,
+    # even if a later response revises the candle history.
+    if old and old.get("state")=="failed" and old.get("pre_session") and old.get("session")==session:
+        return old
+    return row
+
+
+def session_current(session, local):
+    try:
+        day=datetime.fromisoformat(session).date()
+    except (ValueError,TypeError):
+        return False
+    if minute(local)>=960 and local.weekday()<5:
+        return day==local.date()
+    # No holiday-calendar dependency: retain only the preceding weekday.
+    # This is deliberately conservative on exchange holidays.
+    previous=local.date()-timedelta(days=1)
+    while previous.weekday()>=5:
+        previous-=timedelta(days=1)
+    return day==previous
 
 
 async def worker(get_tracked, massive_get):
     global SNAPSHOT
     try:
-        saved = await asyncio.to_thread(storage.load, ("rebound_hunt_v1",))
-        CACHE.update((saved.get("rebound_hunt_v1") or {}).get("rows") or {})
+        saved=await asyncio.to_thread(storage.load,("rebound_hunt_v1",))
+        obj=saved.get("rebound_hunt_v1") or {}
+        CACHE.update(obj.get("rows") or {})
+        QUEUE.update(obj.get("candidates") or {})
     except Exception:
         pass
     await asyncio.sleep(20)
-    attempts = {}
-    last_discovery = 0
-    last_saved = None
-    discovered = {}
-    coverage = "tracked"
-    discovery_error = None
-    key = os.environ.get("MASSIVE_API_KEY", "").strip()
-    async with httpx.AsyncClient(timeout=10, follow_redirects=True,
+    attempts={}
+    last_discovery=0
+    last_saved=None
+    coverage="tracked"
+    discovery_error=None
+    key=os.environ.get("MASSIVE_API_KEY","").strip()
+    async with httpx.AsyncClient(timeout=10,follow_redirects=True,
                                  headers={"User-Agent":"Mozilla/5.0 SnipeLab"}) as client:
         while True:
             try:
-                now = datetime.now(timezone.utc)
-                local = now.astimezone(NY)
-                tracked = get_tracked()
-                active = local.weekday() < 5 and (240 <= minute(local) < 570 or 960 <= minute(local) < 1200)
-                if active and key and time.time()-last_discovery > 120:
-                    last_discovery = time.time()
+                now=datetime.now(timezone.utc)
+                local=now.astimezone(NY)
+                tracked=get_tracked()
+                # Grace period allows delayed snapshots to deliver late after-hours bars.
+                after_window=local.weekday()<5 and 960<=minute(local)<1230
+                pre_window=local.weekday()<5 and 240<=minute(local)<570
+                active=after_window or pre_window
+                for sym,item in list(QUEUE.items()):
+                    if not session_current(item.get("session"),local):
+                        QUEUE.pop(sym,None)
+                for sym,row in list(CACHE.items()):
+                    if row.get("support_version")!=3 or not session_current(row.get("session"),local):
+                        CACHE.pop(sym,None)
+                if after_window and key and time.time()-last_discovery>90:
+                    last_discovery=time.time()
                     try:
-                        r = await massive_get(client, "https://api.massive.com/v2/snapshot/locale/us/markets/stocks/tickers", key)
+                        r=await massive_get(client,"https://api.massive.com/v2/snapshot/locale/us/markets/stocks/tickers",key)
                         r.raise_for_status()
-                        payload = r.json()
+                        payload=r.json()
                         if not payload.get("tickers"):
                             raise ValueError("Empty snapshot")
-                        discovered = snapshot_candidates(payload)
-                        coverage = "snapshot_candidates"
-                        discovery_error = None
+                        for sym,gain in snapshot_candidates(payload,now).items():
+                            retain_candidate(QUEUE,sym,local.date().isoformat(),gain)
+                        coverage="snapshot_candidates"
+                        discovery_error=None
                     except Exception as exc:
-                        coverage = "tracked"
-                        discovery_error = type(exc).__name__
-                # Snapshot is discovery only; a Yahoo 5m after-hours bar must verify +50%.
-                candidates = dict(discovered)
-                for sym,q in tracked.items():
-                    ref = number(q.get("previous_close"))
-                    high = number(q.get("day_high"))
-                    if ref and high and pct(high,ref)>=35 and SYMBOL.fullmatch(sym):
-                        candidates[sym]=max(candidates.get(sym,0),pct(high,ref))
-                for sym in CACHE:
-                    candidates.setdefault(sym, 50)
+                        coverage="tracked"
+                        discovery_error=type(exc).__name__
+                if after_window:
+                    # Fallback tracked names are only probes, not signals. Never
+                    # admit them based on regular-session highs. Bounded rotation.
+                    for sym in tracked:
+                        if SYMBOL.fullmatch(sym):
+                            retain_candidate(QUEUE,sym,local.date().isoformat(),0)
+                for sym,row in CACHE.items():
+                    retain_candidate(QUEUE,sym,row["session"],row["after_gain"])
                 if active:
-                    # 3 symbols per cycle, serial with a pause, never a full-universe burst.
-                    due = sorted(candidates, key=lambda s:(attempts.get(s,0),-candidates[s]))
-                    due = [s for s in due if time.time()-attempts.get(s,0)>90][:3]
-                    for sym in due:
+                    # Three serial probes/cycle. During pre-market, verified names
+                    # first; no new pre-market movers enter the discovery queue.
+                    due=[s for s in QUEUE if time.time()-attempts.get(s,0)>90
+                         and not (CACHE.get(s,{}).get("state")=="failed" and CACHE.get(s,{}).get("pre_session"))]
+                    due.sort(key=lambda s:(0 if pre_window and s in CACHE else 1 if QUEUE[s]["gain"]>=35 else 2,
+                                           attempts.get(s,0),-QUEUE[s]["gain"]))
+                    for sym in due[:3]:
                         attempts[sym]=time.time()
+                        session=QUEUE[sym]["session"]
                         try:
                             r=await client.get("https://query1.finance.yahoo.com/v8/finance/chart/"+sym,
                                 params={"range":"5d","interval":"5m","includePrePost":"true","events":"splits"})
@@ -329,31 +416,31 @@ async def worker(get_tracked, massive_get):
                             if result is None:
                                 continue
                             row=analyze(sym,result,datetime.now(timezone.utc))
-                            if row and row["price"]<10:
-                                CACHE[sym]=row
-                            else:
+                            if row and row["session"]==session and row["price"]<10:
+                                CACHE[sym]=merge_result(CACHE.get(sym),row,session)
+                            elif not (CACHE.get(sym,{}).get("state")=="failed" and CACHE.get(sym,{}).get("pre_session")):
                                 CACHE.pop(sym,None)
                         except Exception:
                             pass
                         finally:
                             await asyncio.sleep(1)
-                for sym,row in list(CACHE.items()):
-                    try:
-                        if (local.date()-datetime.fromisoformat(row["session"]).date()).days>4:
-                            CACHE.pop(sym,None)
-                    except (KeyError,ValueError,TypeError):
-                        CACHE.pop(sym,None)
                 rows=[]
+                excluded=0
                 for sym,row in CACHE.items():
+                    if row.get("state")=="failed":
+                        excluded+=1
+                        continue
                     info=tracked.get(sym,{})
                     rows.append({**row,"available":info.get("available"),"free_float":info.get("free_float")})
-                rows.sort(key=lambda r:(r["state"]!="ready", -r["after_gain"]))
-                SNAPSHOT={"status":"ok" if active else "closed", "rows":rows,
-                          "coverage":coverage, "discovery_error":discovery_error,
-                          "candidate_count":len(candidates), "generated_at":now.isoformat()}
-                if CACHE != last_saved:
-                    await asyncio.to_thread(storage.save, {"rebound_hunt_v1":{"rows":CACHE}})
-                    last_saved = dict(CACHE)
+                rows.sort(key=lambda r:(r["state"]!="ready",-r["after_gain"]))
+                SNAPSHOT={"status":"ok" if active else "closed","rows":rows,
+                          "coverage":coverage,"discovery_error":discovery_error,
+                          "candidate_count":len(QUEUE),"excluded_count":excluded,
+                          "generated_at":now.isoformat()}
+                current={"rows":dict(CACHE),"candidates":dict(QUEUE)}
+                if current!=last_saved:
+                    await asyncio.to_thread(storage.save,{"rebound_hunt_v1":current})
+                    last_saved=current
             except Exception:
                 SNAPSHOT={**SNAPSHOT,"status":"error"}
             await asyncio.sleep(30)
