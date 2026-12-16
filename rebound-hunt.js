@@ -10,30 +10,38 @@ let data=null,busy=false;const selectedFrames=new Map();
 function chart(r){
  const tf=selectedFrames.get(r.symbol)||'15';
  const bars=(r.candles?.[tf]||[]).filter(b=>[b.o,b.h,b.l,b.c].every(Number.isFinite));
- const zones=(r.zones||[]).filter(z=>Number.isFinite(z.low)&&Number.isFinite(z.high));
+ const zones=(r.zones||[]).filter(z=>Number.isFinite(z.low)&&Number.isFinite(z.high)&&Number.isFinite(z.price));
  const controls='<div class="rh-timeframes" aria-label="الفريم">'+['5','15','60'].map(f=>'<button type="button" data-rh-tf="'+f+'" data-rh-symbol="'+esc(r.symbol)+'" aria-pressed="'+(tf===f)+'">'+(f==='60'?'1H':f+'M')+'</button>').join('')+'</div>';
  if(!bars.length)return controls+'<div class="rh-empty">شموع هذا الفريم غير متاحة أو لم تكتمل بعد.</div>';
- const vals=bars.flatMap(b=>[b.l,b.h]);
- zones.filter(z=>!z.broken).forEach(z=>vals.push(z.low,z.high));
+ const active=r.active_zone&&Number.isFinite(r.active_zone.low)&&Number.isFinite(r.active_zone.high)&&Number.isFinite(r.active_zone.price)?r.active_zone:null;
+ const secondary=active?zones.filter(z=>!z.broken&&z.high<active.low).sort((a,b)=>b.high-a.high)[0]:null;
+ const display=[active,secondary].filter(Boolean);
+ const fmtZone=z=>money(z.low)+(z.high!==z.low?' – '+money(z.high):'');
+ const vals=bars.flatMap(b=>[b.l,b.h]);display.forEach(z=>vals.push(z.low,z.high));
  if(Number.isFinite(r.target))vals.push(r.target);
  if(Number.isFinite(r.stop))vals.push(r.stop);
- const min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.08,max*.005),lo=min-pad,hi=max+pad;
- const y=n=>10+(hi-n)/(hi-lo)*110,step=250/bars.length,cw=Math.min(9,Math.max(1.5,step*.66)),x=i=>5+step*(i+.5);
- let svg='<svg class="rh-candle-chart" viewBox="0 0 320 142" role="img" aria-label="شموع حقيقية ومناطق الدعم">';
- for(let i=0;i<4;i++){const v=lo+(hi-lo)*i/3;svg+='<line class="rh-gridline" x1="5" x2="255" y1="'+y(v)+'" y2="'+y(v)+'"/><text class="rh-axis" x="260" y="'+(y(v)+3)+'">'+esc(money(v))+'</text>';}
- const active=r.active_zone;
- const display=zones.filter(z=>!z.broken&&z.low>=lo&&z.high<=hi).slice(0,6);
- if(active&&!display.some(z=>z.low===active.low&&z.high===active.high))display.push(active);
- for(const z of display){
-  const main=active&&active.low===z.low&&active.high===z.high,cl=main?'rh-support-main':'rh-support-secondary';
-  svg+='<rect class="'+cl+' rh-zone" x="5" y="'+(y(z.high)-1.5)+'" width="250" height="'+Math.max(3,y(z.low)-y(z.high)+3)+'"/><line class="'+cl+' rh-support-line" x1="5" x2="255" y1="'+y(z.price)+'" y2="'+y(z.price)+'"/><text class="'+cl+' rh-support-label" x="8" y="'+Math.max(9,y(z.high)-4)+'">'+(main?'S1 ':'S ') +esc(money(z.low))+'</text>';
+ const min=Math.min(...vals),max=Math.max(...vals),pad=Math.max((max-min)*.07,max*.005),lo=Math.max(0,min-pad),hi=max+pad;
+ const L=8,R=258,T=12,B=172,W=R-L;
+ const y=n=>T+(hi-n)/(hi-lo)*(B-T),step=W/bars.length,cw=Math.min(10,Math.max(.7,step*.64)),x=i=>L+step*(i+.5);
+ let svg='<svg viewBox="0 0 320 198" role="img" aria-label="شموع فعلية، منطقة الدعم النشطة والدعم التالي">';
+ for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,yy=y(v);svg+='<line class="rh-gridline" x1="'+L+'" x2="'+R+'" y1="'+yy+'" y2="'+yy+'"/><text class="rh-axis" x="264" y="'+(yy+3)+'">'+esc(money(v))+'</text>';}
+ for(const [z,kind] of [[secondary,'secondary'],[active,'main']])if(z){
+  // The band represents actual high/low boundaries; a single-price zone is a line.
+  if(z.high>z.low)svg+='<rect class="rh-band-'+kind+'" x="'+L+'" y="'+y(z.high)+'" width="'+W+'" height="'+Math.max(.3,y(z.low)-y(z.high))+'"/>';
+  svg+='<line class="rh-level-'+kind+'" x1="'+L+'" x2="'+R+'" y1="'+y(z.price)+'" y2="'+y(z.price)+'"/>';
  }
- bars.forEach((b,i)=>{const xx=x(i),cl=b.c>=b.o?'rh-candle-up':'rh-candle-down';svg+='<g class="'+cl+'" opacity="'+(b.coverage<.67?.65:1)+'"><title>'+esc(b.t+' · O '+money(b.o)+' H '+money(b.h)+' L '+money(b.l)+' C '+money(b.c))+'</title><line x1="'+xx+'" x2="'+xx+'" y1="'+y(b.h)+'" y2="'+y(b.l)+'"/><rect x="'+(xx-cw/2)+'" y="'+y(Math.max(b.o,b.c))+'" width="'+cw+'" height="'+Math.max(1,Math.abs(y(b.o)-y(b.c)))+'"/></g>';});
- for(const [v,cl,label] of [[r.target,'rh-target','T'],[r.stop,'rh-stop','SL']])if(Number.isFinite(v))svg+='<line class="'+cl+'" x1="5" x2="255" y1="'+y(v)+'" y2="'+y(v)+'"/><text class="'+cl+' rh-support-label" x="252" text-anchor="end" y="'+(y(v)-3)+'">'+label+' '+esc(money(v))+'</text>';
- svg+='<text class="rh-axis" x="5" y="137">'+esc(bars[0].t.slice(11,16))+'</text><text class="rh-axis" x="255" text-anchor="end" y="137">'+esc(bars.at(-1).t.slice(11,16))+' NY</text></svg>';
- const fmtZone=z=>money(z.low)+(z.high!==z.low?' – '+money(z.high):'');
- const list=zones.map(z=>'<div class="rh-zone-item '+(z.broken?'rh-zone-broken':'')+'"><b>'+esc(fmtZone(z))+'</b><span>'+esc((z.frames||[]).map(f=>f===60?'1H':f+'M').join(' · '))+'</span><small>'+esc(z.broken?'كسر مؤكد':z.launch?'شمعة الانطلاق · '+z.touches+' ارتداد مؤكد':z.touches+' ارتداد مؤكد')+'</small></div>').join('');
- return controls+svg+(list?'<div class="rh-zone-list">'+list+'</div>':'');
+ for(const [v,kind] of [[r.target,'target'],[r.stop,'stop']])if(Number.isFinite(v))svg+='<line class="rh-level-'+kind+'" x1="'+L+'" x2="'+R+'" y1="'+y(v)+'" y2="'+y(v)+'"/>';
+ bars.forEach((b,i)=>{const xx=x(i),cl=b.c>=b.o?'rh-candle-up':'rh-candle-down';svg+='<g class="'+cl+'" opacity="'+(b.coverage<.67?.65:1)+'"><title>'+esc(b.t+' · O '+money(b.o)+' H '+money(b.h)+' L '+money(b.l)+' C '+money(b.c))+'</title><line x1="'+xx+'" x2="'+xx+'" y1="'+y(b.h)+'" y2="'+y(b.l)+'" stroke-width=".8"/><rect x="'+(xx-cw/2)+'" y="'+y(Math.max(b.o,b.c))+'" width="'+cw+'" height="'+Math.max(.8,Math.abs(y(b.o)-y(b.c)))+'" stroke="none"/></g>';});
+ const change=bars.findIndex((b,i)=>i>0&&b.t.slice(0,10)!==bars[i-1].t.slice(0,10));
+ if(change>0){const xx=L+change*step;svg+='<line class="rh-gridline" x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+B+'"/>';}
+ svg+='<text class="rh-axis" x="'+L+'" y="190">'+esc(bars[0].t.slice(11,16))+'</text><text class="rh-axis" x="'+R+'" text-anchor="end" y="190">'+esc(bars.at(-1).t.slice(11,16))+' NY</text></svg>';
+ const key=(kind,label,value)=>'<div class="rh-chart-key '+kind+'"><i></i><span>'+label+'</span><b>'+esc(value)+'</b></div>';
+ const legend=(active?key('main','الدعم',fmtZone(active)):'')+(secondary?key('secondary','التالي',fmtZone(secondary)):'')+(Number.isFinite(r.target)?key('target','الهدف',money(r.target)):'')+(Number.isFinite(r.stop)?key('stop','الوقف',money(r.stop)):'');
+ const same=(a,b)=>a&&b&&a.low===b.low&&a.high===b.high;
+ const zoneItem=z=>'<div class="rh-zone-item '+(z.broken?'rh-zone-broken':same(z,active)?'active':'')+'"><b>'+esc(fmtZone(z))+'</b><span>'+esc((z.frames||[]).map(f=>f===60?'1H':f+'M').join(' · '))+'</span><small>'+esc(z.broken?'كسر مؤكد':(z.launch?'شمعة الانطلاق · ':'')+z.touches+' ارتداد مؤكد')+'</small></div>';
+ const shown=display.map(zoneItem).join('');
+ const other=zones.filter(z=>!display.some(a=>same(z,a)));
+ return controls+'<div class="rh-chart-wrap">'+svg+'</div>'+(legend?'<div class="rh-chart-legend">'+legend+'</div>':'')+(shown?'<div class="rh-zone-list">'+shown+'</div>':'')+(other.length?'<details class="rh-more-zones"><summary>بقية الدعوم ('+other.length+')</summary><div class="rh-zone-list">'+other.map(zoneItem).join('')+'</div></details>':'');
 }
 function render(){
  if(!data)return;
