@@ -10,11 +10,14 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import storage
+import json
+from rebound_performance import Ledger
 
 NY = ZoneInfo("America/New_York")
 SNAPSHOT = {"status": "starting", "rows": [], "coverage": "waiting"}
 CACHE = {}
 QUEUE = {}
+PERFORMANCE = Ledger()
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9.-]{0,11}$")
 
 
@@ -446,6 +449,7 @@ def view():
     rows.sort(key=lambda r:(STATE_ORDER.get(r["state"],9),abs(r["distance"]) if r.get("distance") is not None else 9999,-r["after_gain"]))
     out["rows"] = rows
     out["alerts"] = current_alerts(rows,now)
+    out["performance"] = PERFORMANCE.public(now)
     return out
 
 
@@ -547,7 +551,9 @@ def session_current(session, local):
 async def worker(get_tracked, massive_get):
     global SNAPSHOT
     try:
-        saved=await asyncio.to_thread(storage.load,("rebound_hunt_v1",))
+        saved=await asyncio.to_thread(storage.load,("rebound_hunt_v1","rebound_performance_v1"))
+        PERFORMANCE.records=saved.get("rebound_performance_v1") or {}
+        PERFORMANCE.prune(datetime.now(timezone.utc))
         obj=saved.get("rebound_hunt_v1") or {}
         CACHE.update(obj.get("rows") or {})
         QUEUE.update(obj.get("candidates") or {})
@@ -558,6 +564,7 @@ async def worker(get_tracked, massive_get):
     daily_cache={}
     last_discovery=0
     last_saved=None
+    last_performance=None
     coverage="tracked"
     discovery_error=None
     key=os.environ.get("MASSIVE_API_KEY","").strip()
@@ -622,7 +629,9 @@ async def worker(get_tracked, massive_get):
                             result=(r.json().get("chart",{}).get("result") or [None])[0]
                             if result is None:
                                 continue
-                            row=analyze(sym,result,datetime.now(timezone.utc))
+                            observed=datetime.now(timezone.utc)
+                            row=analyze(sym,result,observed)
+                            PERFORMANCE.ingest(sym,bars_from_chart(result,observed),observed,row)
                             if row and row["session"]==session and row["price"]<10:
                                 # One additional daily request per cycle, only for
                                 # verified after-hours candidates, cached by session.
@@ -653,6 +662,19 @@ async def worker(get_tracked, massive_get):
                             pass
                         finally:
                             await asyncio.sleep(1)
+                observed=datetime.now(timezone.utc)
+                extra=PERFORMANCE.due(observed,attempts)
+                if extra:
+                    attempts[extra]=observed.timestamp()
+                    try:
+                        rr=await client.get('https://query1.finance.yahoo.com/v8/finance/chart/'+extra,params={'range':'5d','interval':'5m','includePrePost':'true','events':'splits'})
+                        rr.raise_for_status()
+                        result=(rr.json().get('chart',{}).get('result') or [None])[0]
+                        if result:
+                            observed=datetime.now(timezone.utc)
+                            PERFORMANCE.ingest(extra,bars_from_chart(result,observed),observed)
+                    except Exception:
+                        pass
                 rows=[]
                 excluded=0
                 for sym,row in CACHE.items():
@@ -666,6 +688,15 @@ async def worker(get_tracked, massive_get):
                           "coverage":coverage,"discovery_error":discovery_error,
                           "candidate_count":len(QUEUE),"excluded_count":excluded,
                           "generated_at":now.isoformat()}
+                observed=datetime.now(timezone.utc)
+                if active:
+                    for row in rows:
+                        PERFORMANCE.enroll(row,observed)
+                PERFORMANCE.prune(observed)
+                perf=json.dumps(PERFORMANCE.records,sort_keys=True,separators=(",",":"))
+                if perf!=last_performance:
+                    await asyncio.to_thread(storage.save,{"rebound_performance_v1":json.loads(perf)})
+                    last_performance=perf
                 current={"rows":dict(CACHE),"candidates":dict(QUEUE)}
                 if current!=last_saved:
                     await asyncio.to_thread(storage.save,{"rebound_hunt_v1":current})

@@ -75,8 +75,25 @@ function resistancePanel(r){
  if(blocked)shown.unshift(item(zones[0],null,0),'<p>الأهداف الأعلى مشروطة باختراق المقاومة القريبة أولاً.</p>');
  return '<section class="rh-resistance-panel"><h3>المقاومات والأهداف</h3><small class="rh-daily-status">'+(r.daily_resistance_status==='available'?'اليومي + الفريمات المتاحة':'اليومي غير متاح · اعتماد على شموع الساعات الممتدة')+'</small>'+(shown.length?shown.join(''):'<p>لا توجد مقاومة مؤكدة فوق السعر؛ لا هدف مصطنع.</p>')+'</section>';
 }
+function renderPerformance(){
+ if(!data||$('rhPerfBody').hidden)return;
+ const days=Number($('rhPerfDays').value),phase=$('rhPerfPhase').value,base=$('rhPerfBase').value;
+ const d=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+ const cutoff=new Date(Date.UTC(+d.year,+d.month-1,+d.day-days+1)).toISOString().slice(0,10);
+ const all=(data.performance||[]).filter(r=>r.phase===phase&&r.date>=cutoff);
+ const sample=all.filter(r=>r[base]),observed=sample.filter(r=>r[base].bars>0);
+ const n=sample.length,active=sample.filter(r=>r.status==='tracking').length,missing=sample.filter(r=>!r[base].bars||r.status==='incomplete').length;
+ const rise=b=>(b.high/b.price-1)*100;
+ const avg=observed.length?observed.reduce((s,r)=>s+rise(r[base]),0)/observed.length:null;
+ const rate=g=>{const count=sample.filter(r=>r[base].hits[String(g)]).length;return '<div class="rh-perf-rate"><div><span>+'+g+'%</span><b>'+count+' / '+n+' · '+(n?(count/n*100).toFixed(1)+'%':'—')+'</b></div><div class="rh-perf-track"><i style="width:'+(n?count/n*100:0)+'%"></i></div></div>';};
+ $('rhPerfStats').innerHTML='<div class="rh-perf-kpis"><div><small>المرصودة</small><b>'+all.length+'</b></div><div><small>عينة القياس</small><b>'+n+'</b></div><div><small>متوسط أقصى صعود مرصود</small><b>'+esc(avg===null?'—':pct(avg))+'</b></div><div><small>قيد المتابعة / ناقصة*</small><b>'+active+' / '+missing+'</b></div></div>'+[10,20,30,50].map(rate).join('')+'<p class="rh-perf-note">نسب مرصودة من كامل عينة الأساس، لا أرباح تنفيذية. *قد تتداخل الحالات. من تشغيل السجل فقط؛ الشموع المكتملة بعد الرصد، وقد يتأخر المصدر أو توجد فجوات. وقت النسبة = نهاية شمعة 5M.</p>';
+ const when=t=>t?new Date(t).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+ const open=new Set(Array.from($('rhPerfRows').querySelectorAll('details[open]')).map(x=>x.dataset.key));
+ $('rhPerfRows').innerHTML=all.length?all.map(r=>{const b=r[base],key=r.date+':'+r.phase+':'+r.symbol;return '<details class="rh-perf-record" data-key="'+esc(key)+'"'+(open.has(key)?' open':'')+'><summary><b>'+esc(r.symbol)+'</b><span>'+esc(money(b?.price))+'</span><b>'+esc(b?.bars?pct(rise(b)):'—')+'</b></summary><p>أول رصد: '+esc(when(r.entry.at))+' · '+esc(labels[r.state]||r.state)+'<br>سعر الرصد: '+money(r.entry.price)+' · وقت بيانات السعر: '+esc(when(r.price_at))+'<br>الدعم: '+money(r.support)+' · الوقف: '+money(r.stop)+' · الهدف الأول: '+money(r.target)+'<br>Available: '+num(r.available)+' · Free Float: '+num(r.free_float)+'<br>اختبار الدعم: '+esc(when(r.support_test?.at))+' · تأكيد الارتداد: '+esc(when(r.rebound?.at))+'<br>أعلى / أقل سعر لاحق: '+(b?.bars?money(b.high)+' / '+money(b.low):'—')+'<br>'+[10,20,30,50].map(g=>'+'+g+'%: '+esc(when(b?.hits?.[g]))).join(' · ')+'<br>لمس الوقف: '+esc(when(r.stop_at))+' · استبعاد: '+esc(when(r.failed_at))+'<br>نسب قبل الوقف (أول ظهور): '+esc(Object.keys(r.before_stop||{}).join('%، ')||'—')+'<br>نفس شمعة الوقف (ترتيب مجهول): '+esc((r.ambiguous||[]).join('%، ')||'—')+'<br>آخر شمعة: '+esc(when(r.last_bar))+' · '+esc({closed:'انتهت نافذة القياس',tracking:'قيد المتابعة',incomplete:'تعذر إكمال الرصد'}[r.status]||r.status)+'</p></details>';}).join(''):'<p class="rh-perf-note">لا توجد تسجيلات لهذه الفترة بعد؛ لا يُعاد اختراع أسعار دخول قديمة.</p>';
+}
 function render(){
  if(!data)return;
+ renderPerformance();
  const fresh=data.generated_at && Date.now()-Date.parse(data.generated_at)<120000;
  $('rhStatus').textContent=!fresh?'البيانات متأخرة أو قيد التجهيز':data.status==='closed'?'خارج ساعات الأفتر والبري':data.status==='ok'?'رصد الساعات الممتدة · تحديث تلقائي':'تعذر تحديث الرصد';
  $('rhCoverage').textContent=(data.coverage==='snapshot_candidates'?'مرشحو لقطة الأسهم الأمريكية + الأسهم المتابعة':'نطاق الأسهم المتابعة فقط؛ تغطية السوق الكامل غير مؤكدة')+' · المرشحون: '+num(data.candidate_count)+' · المستبعدة بكسر الدعوم: '+num(data.excluded_count)+(data.generated_at?' · '+new Date(data.generated_at).toLocaleTimeString('ar-SA'):'');
@@ -100,6 +117,8 @@ async function load(){
  finally{busy=false;}
 }
 $('rhAlerts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-alert]');if(b){$('rhQuery').value=b.dataset.rhAlert;$('rhFilter').value='all';render();$('rhRows').scrollIntoView({block:'start',behavior:'smooth'});}});
+$('rhPerfToggle').addEventListener('click',()=>{const body=$('rhPerfBody');body.hidden=!body.hidden;$('rhPerfToggle').setAttribute('aria-expanded',String(!body.hidden));renderPerformance();});
+for(const id of ['rhPerfDays','rhPerfPhase','rhPerfBase'])$(id).addEventListener('change',renderPerformance);
 $('rhQuery').addEventListener('input',render);$('rhFilter').addEventListener('change',render);
 $('rhCounts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-filter]');if(b){$('rhFilter').value=b.dataset.rhFilter;render();}});
 $('rhRows').addEventListener('click',e=>{const b=e.target.closest('[data-rh-tf]');if(b){selectedFrames.set(b.dataset.rhSymbol,b.dataset.rhTf);render();}});

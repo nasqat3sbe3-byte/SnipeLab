@@ -10,6 +10,7 @@ COPY watch-plans.css .
 COPY market_pulse.py .
 COPY market_pulse.js .
 COPY rebound_hunt.py .
+COPY rebound_performance.py .
 COPY rebound-hunt.js .
 COPY risk_evidence.py .
 COPY focus.py .
