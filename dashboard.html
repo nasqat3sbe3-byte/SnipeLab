@@ -1248,6 +1248,38 @@ body.black-gold .head.split-luxe-head .theme-toggle .theme-glyph{color:#d1b897}
 .rh-perf-kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.rh-perf-kpis>div{border:1px solid var(--rh-line);padding:9px;border-radius:9px}.rh-perf-kpis b{display:block;font:700 22px Arial;color:var(--rh-ink)}.rh-perf-kpis small,.rh-perf-note{font-size:10px;color:var(--rh-muted);line-height:1.6}
 .rh-perf-rate{margin-top:9px;font-size:11px}.rh-perf-rate>div:first-child{display:flex;justify-content:space-between}.rh-perf-track{height:5px;border-radius:4px;background:var(--rh-line);margin-top:4px;overflow:hidden}.rh-perf-track i{display:block;height:100%;background:var(--rh-gold)}
 .rh-perf-record{border-top:1px solid var(--rh-line);padding:8px 0}.rh-perf-record summary{cursor:pointer;display:flex;justify-content:space-between;gap:6px;font-size:12px}.rh-perf-record summary b{direction:ltr}.rh-perf-record p{font-size:11px;line-height:1.7;margin:5px 0;color:var(--rh-muted)}
+
+/* Compact Rebound layout, isolated to this section in both themes. */
+#reboundPage .rh-hero{padding:8px 10px!important;margin:0 0 6px!important;border-radius:10px!important;background:var(--rh-paper)!important;box-shadow:none!important}
+#reboundPage .rh-hero-line{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#reboundPage .rh-hero h1{font-size:19px!important;line-height:1.2!important;margin:0!important;white-space:nowrap}
+#reboundPage #rhStatus{font-size:9px!important;line-height:1.4;margin:0!important;color:var(--rh-muted);text-align:left}
+#reboundPage .rh-coverage{font-size:9px;color:var(--rh-muted);margin-top:4px}
+#reboundPage .rh-coverage summary{cursor:pointer;color:var(--rh-gold)}
+#reboundPage #rhCoverage{font-size:10px;color:var(--rh-muted);padding-top:4px}
+#reboundPage .rh-performance{margin-bottom:6px;border-radius:9px}
+#reboundPage #rhPerfToggle{padding:8px 10px;min-height:36px;font-size:11px}
+#reboundPage .rh-counts{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:3px!important;margin:0 0 6px!important}
+#reboundPage .rh-counts button{display:flex;justify-content:center;align-items:center;gap:4px;padding:5px 2px!important;min-height:30px!important;border-radius:7px!important}
+#reboundPage .rh-counts button b{font-size:14px!important;line-height:1}
+#reboundPage .rh-counts button small{font-size:9px!important;line-height:1.2}
+#reboundPage .rh-counts button[aria-pressed=true]{border-color:var(--rh-gold)!important}
+#reboundPage .rh-controls{gap:4px;margin:0 0 6px!important}
+#reboundPage .rh-controls input,#reboundPage .rh-controls select{padding:6px 7px!important;font-size:11px!important;min-height:32px;border-radius:8px}
+#reboundPage .rh-alert-panel{padding:6px 8px;margin:0 0 6px}
+#reboundPage .rh-alert-panel[hidden],#reboundPage #rhPerfBody[hidden],#reboundPage .rh-details[hidden]{display:none!important}
+#reboundPage .rh-alert-panel h3{font-size:10px;margin:0 0 4px}
+#reboundPage .rh-row{padding:0!important;border-radius:10px!important;margin:0 0 5px!important;overflow:hidden}
+#reboundPage .rh-summary{display:block;width:100%;background:transparent;color:var(--rh-ink);border:0;padding:8px 9px;text-align:right;cursor:pointer;font:inherit}
+#reboundPage .rh-row-top{gap:5px;align-items:center}
+#reboundPage .rh-row-top strong{font-size:16px!important}
+#reboundPage .rh-row-top span{font-size:10px!important}
+#reboundPage .rh-summary-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin-top:6px;text-align:center}
+#reboundPage .rh-summary-metrics div{min-width:0;border-top:1px solid var(--rh-line);padding-top:4px}
+#reboundPage .rh-summary-metrics small{display:block;font-size:9px;color:var(--rh-muted)}
+#reboundPage .rh-summary-metrics b{display:block;font-size:12px;direction:ltr}
+#reboundPage .rh-details{padding:0 9px 9px;border-top:1px solid var(--rh-line)}
+#reboundPage .rh-detail-hint{color:var(--rh-gold);font-size:9px;text-align:left;margin-top:5px}
 </style><style>
 #huntPage .sort-row{height:auto!important;min-height:35px!important;flex-wrap:nowrap!important}
 #huntPage .sort-shortcuts{width:auto!important;flex-wrap:nowrap!important}
@@ -1482,8 +1514,8 @@ body.black-gold .sl-filter-options input:checked+span,body.black-gold .sl-filter
   <div id="stockDetailBody"></div>
 </section>
 <section id="reboundPage" class="section-page" hidden>
-<header class="rh-hero"><small>SNIPELAB / EXTENDED HOURS</small><h1>Rebound Hunt <span>◎</span></h1><p>رصد انفجارات الأفتر وإعادة اختبار دعم البري على فريم 5 دقائق.</p><div id="rhStatus" role="status">جارٍ انتظار محرك الرصد…</div><small id="rhCoverage"></small></header>
-<section class="rh-performance"><button id="rhPerfToggle" type="button" aria-expanded="false">◎ Performance Tracker <small>إحصائيات الاستراتيجية ↗</small></button><div id="rhPerfBody" hidden><div class="rh-perf-filters"><select id="rhPerfDays" aria-label="الفترة"><option value="1">اليوم</option><option value="7">7 أيام</option><option value="30">30 يوماً</option></select><select id="rhPerfPhase" aria-label="الجلسة"><option value="pre">البري</option><option value="after">الأفتر</option></select><select id="rhPerfBase" aria-label="أساس القياس"><option value="entry">أول ظهور</option><option value="support_test">اختبار الدعم</option><option value="rebound">تأكيد الارتداد</option></select></div><div id="rhPerfStats"></div><div id="rhPerfRows"></div></div></section><div class="rh-counts" id="rhCounts"></div><section class="rh-alert-panel"><h3>التنبيه المبكر</h3><div id="rhAlerts" aria-live="polite"></div></section>
+<header class="rh-hero"><div class="rh-hero-line"><h1>Rebound Hunt <span>◎</span></h1><div id="rhStatus" role="status">جارٍ الرصد…</div></div><details class="rh-coverage"><summary>نطاق الرصد والتحديث</summary><small id="rhCoverage"></small></details></header>
+<section class="rh-performance"><button id="rhPerfToggle" type="button" aria-expanded="false">◎ Performance Tracker <small>إحصائيات الاستراتيجية ↗</small></button><div id="rhPerfBody" hidden><div class="rh-perf-filters"><select id="rhPerfDays" aria-label="الفترة"><option value="1">اليوم</option><option value="7">7 أيام</option><option value="30">30 يوماً</option></select><select id="rhPerfPhase" aria-label="الجلسة"><option value="pre">البري</option><option value="after">الأفتر</option></select><select id="rhPerfBase" aria-label="أساس القياس"><option value="entry">أول ظهور</option><option value="support_test">اختبار الدعم</option><option value="rebound">تأكيد الارتداد</option></select></div><div id="rhPerfStats"></div><div id="rhPerfRows"></div></div></section><div class="rh-counts" id="rhCounts"></div><section class="rh-alert-panel" id="rhAlertPanel" hidden><h3>التنبيه المبكر</h3><div id="rhAlerts" aria-live="polite"></div></section>
 <div class="rh-controls"><input id="rhQuery" type="search" placeholder="ابحث بالرمز…" aria-label="ابحث بالرمز"><select id="rhFilter" aria-label="الحالة"><option value="all">جميع الحالات</option><option value="ready">الأجهز</option><option value="rebound">بداية الارتداد</option><option value="approaching">اقترب من الدعم</option><option value="testing">اختبار الدعم</option><option value="moved">ابتعد عن الدعم</option><option value="stale">بيانات غير آنية</option><option value="pullback">تحت التصحيح</option><option value="detected">المرصودة</option></select></div>
 <div id="rhRows" aria-live="polite"></div><details class="rh-method"><summary>آلية الرصد والقيود</summary><p>ارتفاع الأفتر 50% من آخر إغلاق عادي مؤكد؛ نحدد مناطق الدعم من شموع الأفتر المكتملة. مناطق الذيول تُستخرج من 5M و15M و1H من بيانات 5M المكتملة، مع فصل توافق الفريمات عن عدد الارتدادات. تنبيه الاقتراب ضمن 5%، ثم ملامسة الدعم أو رفض الهبوط بالذيل، ثم ثبات شمعتين مغلقتين في البري قرب الدعم. بعد الابتعاد أكثر من 5% عقب الاختبار لا تظهر إشارة جاهزية. كسر مؤكد بإغلاق شمعتين متتاليتين 5M تحت منطقة الدعم بهامش 1% ينقل المتابعة إلى الدعم التالي؛ كسر جميع الدعوم يستبعد السهم من الفرص لتلك الجلسة. المقاومات من قمم وذيول علوية مرفوضة على 5M و15M و1H واليومي عند توفره؛ تجمع المتقاربة ضمن 1.5%، وتستبعد المخترقة بإغلاقين متتاليين. حتى ثلاثة أهداف قبل الحد السفلي للمقاومة بنحو 0.5%، بلا أهداف مصطنعة. مرشحو لقطة السوق يُرصدون في الأفتر فقط ثم يتحقق المصدر من ارتفاع 50%. الأسعار الممتدة قد تتأخر؛ الإشارات وصفية وليست أوامر شراء. التغطية تعتمد على المصادر المتاحة، ولا تعني مسح السوق بالكامل.</p></details></section>
 <section id="pulsePage" class="section-page" hidden>

@@ -91,6 +91,7 @@ function renderPerformance(){
  const open=new Set(Array.from($('rhPerfRows').querySelectorAll('details[open]')).map(x=>x.dataset.key));
  $('rhPerfRows').innerHTML=all.length?all.map(r=>{const b=r[base],key=r.date+':'+r.phase+':'+r.symbol;return '<details class="rh-perf-record" data-key="'+esc(key)+'"'+(open.has(key)?' open':'')+'><summary><b>'+esc(r.symbol)+'</b><span>'+esc(money(b?.price))+'</span><b>'+esc(b?.bars?pct(rise(b)):'—')+'</b></summary><p>أول رصد: '+esc(when(r.entry.at))+' · '+esc(labels[r.state]||r.state)+'<br>سعر الرصد: '+money(r.entry.price)+' · وقت بيانات السعر: '+esc(when(r.price_at))+'<br>الدعم: '+money(r.support)+' · الوقف: '+money(r.stop)+' · الهدف الأول: '+money(r.target)+'<br>Available: '+num(r.available)+' · Free Float: '+num(r.free_float)+'<br>اختبار الدعم: '+esc(when(r.support_test?.at))+' · تأكيد الارتداد: '+esc(when(r.rebound?.at))+'<br>أعلى / أقل سعر لاحق: '+(b?.bars?money(b.high)+' / '+money(b.low):'—')+'<br>'+[10,20,30,50].map(g=>'+'+g+'%: '+esc(when(b?.hits?.[g]))).join(' · ')+'<br>لمس الوقف: '+esc(when(r.stop_at))+' · استبعاد: '+esc(when(r.failed_at))+'<br>نسب قبل الوقف (أول ظهور): '+esc(Object.keys(r.before_stop||{}).join('%، ')||'—')+'<br>نفس شمعة الوقف (ترتيب مجهول): '+esc((r.ambiguous||[]).join('%، ')||'—')+'<br>آخر شمعة: '+esc(when(r.last_bar))+' · '+esc({closed:'انتهت نافذة القياس',tracking:'قيد المتابعة',incomplete:'تعذر إكمال الرصد'}[r.status]||r.status)+'</p></details>';}).join(''):'<p class="rh-perf-note">لا توجد تسجيلات لهذه الفترة بعد؛ لا يُعاد اختراع أسعار دخول قديمة.</p>';
 }
+let expandedSymbol=null;
 function render(){
  if(!data)return;
  renderPerformance();
@@ -100,13 +101,16 @@ function render(){
  const activeStates=['approaching','testing','rebound','ready'];
  const rows=(data.rows||[]).filter(r=>r.state!=='failed').map(r=>({...r,state:(!fresh||!r.recent)&&activeStates.includes(r.state)?'stale':r.state}));
  const alerts=fresh?(data.alerts||[]):[];
+ $('rhAlertPanel').hidden=!alerts.length;
  $('rhAlerts').innerHTML=alerts.length?alerts.map(a=>'<button type="button" data-rh-alert="'+esc(a.symbol)+'"><b>'+esc(a.symbol)+'</b><span>'+esc(labels[a.state]||a.data?.label)+'</span><small>'+money(a.data?.support)+'</small></button>').join(''):'<small>لا توجد تنبيهات مبكرة حديثة.</small>';
- $('rhCounts').innerHTML=[['all','المرصودة'],['approaching','اقتربت'],['testing','اختبار الدعم'],['rebound','بداية الارتداد'],['ready','الأجهز'],['moved','ابتعدت']].map(([k,l])=>'<button type="button" data-rh-filter="'+k+'"><b>'+rows.filter(r=>k==='all'||r.state===k).length+'</b><small>'+l+'</small></button>').join('');
+ $('rhCounts').innerHTML=[['all','المرصودة'],['approaching','اقتربت'],['testing','اختبار الدعم'],['rebound','بداية الارتداد'],['ready','الأجهز'],['moved','ابتعدت']].map(([k,l])=>'<button type="button" data-rh-filter="'+k+'" aria-pressed="'+($('rhFilter').value===k)+'"><b>'+rows.filter(r=>k==='all'||r.state===k).length+'</b><small>'+l+'</small></button>').join('');
  const filter=$('rhFilter').value,q=$('rhQuery').value.toUpperCase().trim();
  const selected=rows.filter(r=>(filter==='all'||r.state===filter)&&r.symbol.includes(q));
  $('rhRows').innerHTML=selected.length?selected.map(r=>{
  const metrics=[['ارتفاع الأفتر',pct(r.after_gain)],['من قمة الأفتر',pct(r.pre_change)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الوقف النظري',money(r.stop)],['الهدف الأول',money(r.target)],['إلى الهدف الأول',pct(r.target_pct)],['Available',num(r.available)],['Free Float',num(r.free_float)]];
- return '<article class="rh-row rh-state-'+esc(r.state)+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · آخر بيانات مرصودة')+'</span><strong>'+money(r.price)+'</strong></div>'+chart(r)+launchPanel(r)+resistancePanel(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></article>';
+ const opened=expandedSymbol===r.symbol;
+ const brief=[['الأفتر',pct(r.after_gain)],['الدعم',money(r.support)],['عن الدعم',pct(r.distance)],['الهدف',money(r.target)]];
+ return '<article class="rh-row rh-state-'+esc(r.state)+'"><button type="button" class="rh-summary" data-rh-expand="'+esc(r.symbol)+'" aria-expanded="'+opened+'"><div class="rh-row-top"><strong>'+esc(r.symbol)+'</strong><span>'+esc(labels[r.state]||'—')+(r.recent?'':' · بيانات متأخرة')+'</span><strong>'+money(r.price)+'</strong></div><div class="rh-summary-metrics">'+brief.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><div class="rh-detail-hint">'+(opened?'إخفاء التفاصيل ▲':'الشارت والتفاصيل ▼')+'</div></button>'+(opened?'<div class="rh-details">'+chart(r)+launchPanel(r)+resistancePanel(r)+'<div class="rh-metrics">'+metrics.map(([l,v])=>'<div><small>'+esc(l)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><small>جلسة الأفتر: '+esc(r.session)+' · آخر شمعة: '+esc(r.last_bar?.slice(11,16))+' NY</small></div>':'')+'</article>';
  }).join(''):'<div class="rh-empty">لا توجد فرص مؤكدة ضمن التغطية الحالية.</div>';
 }
 async function load(){
@@ -116,12 +120,12 @@ async function load(){
  catch{ $('rhStatus').textContent='تعذر جلب البيانات؛ لا توجد إشارة مباشرة'; if(data){data={...data,generated_at:null};render();}}
  finally{busy=false;}
 }
-$('rhAlerts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-alert]');if(b){$('rhQuery').value=b.dataset.rhAlert;$('rhFilter').value='all';render();$('rhRows').scrollIntoView({block:'start',behavior:'smooth'});}});
+$('rhAlerts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-alert]');if(b){expandedSymbol=b.dataset.rhAlert;$('rhQuery').value=b.dataset.rhAlert;$('rhFilter').value='all';render();$('rhRows').scrollIntoView({block:'start',behavior:'smooth'});}});
 $('rhPerfToggle').addEventListener('click',()=>{const body=$('rhPerfBody');body.hidden=!body.hidden;$('rhPerfToggle').setAttribute('aria-expanded',String(!body.hidden));renderPerformance();});
 for(const id of ['rhPerfDays','rhPerfPhase','rhPerfBase'])$(id).addEventListener('change',renderPerformance);
 $('rhQuery').addEventListener('input',render);$('rhFilter').addEventListener('change',render);
 $('rhCounts').addEventListener('click',e=>{const b=e.target.closest('[data-rh-filter]');if(b){$('rhFilter').value=b.dataset.rhFilter;render();}});
-$('rhRows').addEventListener('click',e=>{const b=e.target.closest('[data-rh-tf]');if(b){selectedFrames.set(b.dataset.rhSymbol,b.dataset.rhTf);render();}});
+$('rhRows').addEventListener('click',e=>{const toggle=e.target.closest('[data-rh-expand]');if(toggle){expandedSymbol=expandedSymbol===toggle.dataset.rhExpand?null:toggle.dataset.rhExpand;render();return;}const b=e.target.closest('[data-rh-tf]');if(b){selectedFrames.set(b.dataset.rhSymbol,b.dataset.rhTf);render();}});
 new MutationObserver(load).observe($('reboundPage'),{attributes:true,attributeFilter:['hidden']});
 setInterval(load,20000);document.addEventListener('visibilitychange',load);load();
 })();
